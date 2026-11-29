@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version};
+use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version};
 
 /// A deterministic unresponsive read/write request, without stopping the SSH runtime.
 #[derive(Default)]
@@ -54,7 +54,7 @@ enum Open {
 
 pub struct FsHandler {
     root: PathBuf,
-    handles: HashMap<String, Open>,
+    handles: HashMap<SftpHandle, Open>,
     next: u64,
     gate: Option<Arc<TransferGate>>,
 }
@@ -80,9 +80,9 @@ impl FsHandler {
             .fold(self.root.clone(), |acc, part| acc.join(part))
     }
 
-    fn insert(&mut self, open: Open) -> String {
+    fn insert(&mut self, open: Open) -> SftpHandle {
         self.next += 1;
-        let handle = self.next.to_string();
+        let handle = SftpHandle::from(&self.next.to_string());
         self.handles.insert(handle.clone(), open);
         handle
     }
@@ -174,7 +174,7 @@ impl russh_sftp::server::Handler for FsHandler {
         Ok(Attrs { id, attrs: stat(&self.real(&path))? })
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
         match self.handles.get(&handle) {
             Some(Open::File(f)) => Ok(Attrs { id, attrs: f.metadata().map(|m| attrs(&m)).map_err(io_code)? }),
             _ => Err(StatusCode::Failure),
@@ -191,7 +191,7 @@ impl russh_sftp::server::Handler for FsHandler {
         Ok(Handle { id, handle: self.insert(Open::Dir(Some(files))) })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
         match self.handles.get_mut(&handle) {
             Some(Open::Dir(files)) => match files.take() {
                 Some(files) => Ok(Name { id, files }),
@@ -240,7 +240,7 @@ impl russh_sftp::server::Handler for FsHandler {
         Ok(Handle { id, handle: self.insert(Open::File(file)) })
     }
 
-    async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> Result<Data, Self::Error> {
+    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
         if let Some(gate) = &self.gate {
             gate.wait().await;
         }
@@ -255,7 +255,7 @@ impl russh_sftp::server::Handler for FsHandler {
         Ok(Data { id, data })
     }
 
-    async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
         if let Some(gate) = &self.gate {
             gate.wait().await;
         }
@@ -265,7 +265,7 @@ impl russh_sftp::server::Handler for FsHandler {
         Ok(ok(id))
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         self.handles.remove(&handle);
         Ok(ok(id))
     }

@@ -21,7 +21,7 @@ playterm-config = { version = "0.8.3", path = "../playterm-config" }
 playterm-i18n = { version = "0.8.3", path = "../playterm-i18n" }
 playterm-net = { version = "0.8.3", path = "../playterm-net" }
 playterm-term = { version = "0.8.3", path = "../playterm-term" }
-rfd = "0.17.2"
+rfd = "0.18.0"
 ring = "0.17.14"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

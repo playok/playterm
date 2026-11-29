@@ -107,7 +107,9 @@ impl KeyStore for OsKeyStore {
     fn store(&self, id: &str, key: &str) -> io::Result<()> {
         match Self::entry(id).and_then(|entry| entry.set_password(key)) {
             Ok(()) => Ok(()),
-            Err(e @ (keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_))) if FILE_FALLBACK => {
+            Err(e @ (keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) | keyring::Error::NoDefaultStore))
+                if FILE_FALLBACK =>
+            {
                 log::warn!("no keychain ({e}); keeping the vault key in a private file");
                 self.fallback.store(id, key)?;
                 self.used_fallback.store(true, Ordering::Relaxed);
