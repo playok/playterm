@@ -1018,3 +1018,19 @@ fn an_address_in_the_toolbar_box_is_not_taken_for_a_site_named_like_it() {
     assert!(values.iter().any(|v| v == "example.com"), "the typed host, not the site's: {values:?}");
     assert_eq!(harness.state_mut().test_sessions().len(), 1, "no connection to the site");
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn screensaver_status_and_menu_toggle_the_same_guard() {
+    use egui::accesskit::Toggled;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = app(dir.path());
+    let status = |h: &App| h.get_by_role_and_label(Role::CheckBox, "화면보호기 방지").accesskit_node().toggled();
+    assert_eq!(status(&harness), Some(Toggled::False));
+    harness.get_by_role_and_label(Role::CheckBox, "화면보호기 방지").click();
+    harness.run_steps(4);
+    assert_eq!(status(&harness), Some(Toggled::True));
+    menu(&mut harness, "도구", "화면보호기 진입 방지");
+    assert_eq!(status(&harness), Some(Toggled::False));
+}

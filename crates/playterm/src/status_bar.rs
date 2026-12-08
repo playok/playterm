@@ -52,7 +52,7 @@ pub struct Awake {
     pub screensaver: bool,
 }
 
-pub fn show(ui: &mut egui::Ui, session: Option<&Session>, i: usize, awake: Awake) -> Option<Command> {
+pub fn show(ui: &mut egui::Ui, session: Option<&Session>, i: usize, mut awake: Awake) -> Option<Command> {
     let mut command = None;
     let locks = lit_locks(lock_keys());
     // The site's color at the left edge, as on its tab and connection line.
@@ -92,10 +92,12 @@ pub fn show(ui: &mut egui::Ui, session: Option<&Session>, i: usize, awake: Awake
             for label in &locks {
                 lock(ui, label);
             }
-            if awake.screensaver {
+            if crate::power::SCREENSAVER_SUPPORTED {
                 ui.separator();
-                ui.label(RichText::new(t!("status_bar.no_screen_saver")).small())
-                    .on_hover_text(t!("status_bar.the_screen_saver_will_not_start_tools_prevent"));
+                let label = RichText::new(t!("status_bar.no_screen_saver")).small();
+                if ui.checkbox(&mut awake.screensaver, label).on_hover_text(t!("menu.prevent_screen_saver")).changed() {
+                    command = Some(Command::TogglePreventScreensaver);
+                }
             }
             if awake.sleep {
                 ui.separator();

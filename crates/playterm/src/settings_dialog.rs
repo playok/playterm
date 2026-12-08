@@ -232,7 +232,7 @@ impl SettingsDialog {
                 Section::Clipboard => self.clipboard_rows(ui),
                 Section::Connection => {
                     self.timeout_row(ui);
-                    if crate::power::SUPPORTED {
+                    if crate::power::SLEEP_SUPPORTED {
                         self.sleep_row(ui);
                     }
                 }

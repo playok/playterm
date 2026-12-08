@@ -303,7 +303,7 @@ pub fn menu_bar(ui: &mut egui::Ui, st: &MenuState<'_>) -> Option<Command> {
                 ui.separator();
                 item(ui, out, t!("menu.unlock_saved_passwords"), "", true, Command::UnlockVault);
             }
-            if crate::power::SUPPORTED {
+            if crate::power::SCREENSAVER_SUPPORTED {
                 ui.separator();
                 check(ui, out, t!("menu.prevent_screen_saver"), "", st.prevent_screensaver, Command::TogglePreventScreensaver);
             }

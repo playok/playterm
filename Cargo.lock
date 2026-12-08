@@ -5090,6 +5090,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "chrono",
+ "core-foundation 0.10.1",
  "directories",
  "eframe",
  "egui_kittest",

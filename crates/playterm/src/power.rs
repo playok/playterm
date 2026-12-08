@@ -5,16 +5,17 @@
 //! The screen saver is another matter: execution states do not stop it. [`ScreenSaverGuard`]
 //! keeps it away by reporting a zero-distance mouse move when the PC has been idle for a while.
 
+#[cfg(windows)]
 use std::sync::Arc;
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::time::Duration;
 
 use playterm_config::PreventSleep;
 
-/// The execution state this (UI) thread has asked Windows for.
-/// Whether this system can hold off sleep and the screen saver (Windows only so far); elsewhere
-/// the settings and the menu item are hidden.
-pub const SUPPORTED: bool = cfg!(windows);
+pub const SLEEP_SUPPORTED: bool = cfg!(windows);
+pub const SCREENSAVER_SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
 
 #[derive(Default)]
 pub struct SleepGuard {
@@ -32,17 +33,24 @@ impl SleepGuard {
 
     /// Whether sleep is being held off right now.
     pub fn active(&self) -> bool {
-        SUPPORTED && matches!(self.current, Some(PreventSleep::System | PreventSleep::Display))
+        SLEEP_SUPPORTED && matches!(self.current, Some(PreventSleep::System | PreventSleep::Display))
     }
 }
 
 /// While on, the screen saver (and the idle lock and screen-off that come with it) never starts.
 #[derive(Default)]
 pub struct ScreenSaverGuard {
+    #[cfg(windows)]
     on: Arc<AtomicBool>,
+    #[cfg(windows)]
     started: bool,
+    #[cfg(target_os = "macos")]
+    assertion: Option<u32>,
+    #[cfg(target_os = "macos")]
+    requested: bool,
 }
 
+#[cfg(windows)]
 impl ScreenSaverGuard {
     /// How often the idle time is checked.
     const CHECK: Duration = Duration::from_secs(10);
@@ -70,7 +78,7 @@ impl ScreenSaverGuard {
     }
 
     pub fn active(&self) -> bool {
-        SUPPORTED && self.on.load(Ordering::Relaxed)
+        self.on.load(Ordering::Relaxed)
     }
 }
 
@@ -89,11 +97,6 @@ fn idle_time() -> Duration {
     Duration::from_millis(now.wrapping_sub(info.dwTime).into())
 }
 
-#[cfg(not(windows))]
-fn idle_time() -> Duration {
-    Duration::ZERO
-}
-
 /// A mouse "move" of zero distance: resets the idle timer, the pointer stays where it is.
 #[cfg(windows)]
 fn nudge() {
@@ -107,8 +110,61 @@ fn nudge() {
     }
 }
 
-#[cfg(not(windows))]
-fn nudge() {}
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::ScreenSaverGuard;
+    use core_foundation::base::TCFType;
+    use core_foundation::string::{CFString, CFStringRef};
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOPMAssertionCreateWithName(kind: CFStringRef, level: u32, name: CFStringRef, id: *mut u32) -> i32;
+        fn IOPMAssertionRelease(id: u32) -> i32;
+    }
+
+    impl ScreenSaverGuard {
+        pub fn set(&mut self, on: bool) {
+            if self.requested == on {
+                return;
+            }
+            self.requested = on;
+            if on {
+                let kind = CFString::new("PreventUserIdleDisplaySleep");
+                let name = CFString::new("PlayTerm screen saver prevention");
+                let mut id = 0;
+                // SAFETY: the strings live through the call and id is writable.
+                let status = unsafe { IOPMAssertionCreateWithName(kind.as_concrete_TypeRef(), 255, name.as_concrete_TypeRef(), &mut id) };
+                if status == 0 {
+                    self.assertion = Some(id);
+                } else {
+                    log::warn!("Could not prevent display idle: {status:#x}");
+                }
+            } else if let Some(id) = self.assertion.take() {
+                // SAFETY: this guard owns the assertion from the successful create call.
+                unsafe { IOPMAssertionRelease(id) };
+            }
+        }
+
+        pub fn active(&self) -> bool {
+            self.assertion.is_some()
+        }
+    }
+
+    impl Drop for ScreenSaverGuard {
+        fn drop(&mut self) {
+            self.set(false);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl ScreenSaverGuard {
+    pub fn set(&mut self, _on: bool) {}
+
+    pub fn active(&self) -> bool {
+        false
+    }
+}
 
 #[cfg(windows)]
 fn apply(want: PreventSleep) {
