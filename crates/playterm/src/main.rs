@@ -17,6 +17,7 @@ mod input;
 mod keys;
 mod licenses;
 mod local_fs;
+mod logger;
 mod logging;
 mod macros;
 mod menu;
@@ -60,7 +61,7 @@ fn usage() -> &'static str {
 
 fn main() -> eframe::Result {
     restrict_dll_search();
-    env_logger::init();
+    logger::init();
     update::clean_up();
     // The language is needed before the window exists (command-line errors).
     playterm_i18n::set_language(playterm_i18n::Language::SYSTEM);

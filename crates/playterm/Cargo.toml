@@ -14,7 +14,6 @@ eframe = { version = "0.37.0", features = ["glow"] }
 egui_material_icons = { version = "0.9.0", default-features = false, features = ["outline"] }
 egui_tiles = "0.18"
 encoding_rs = "0.8.44"
-env_logger = "0.11.11"
 log = "0.4.35"
 memmap2 = "0.9.12"
 playterm-config = { version = "0.8.3", path = "../playterm-config" }
