@@ -9,7 +9,7 @@ license.workspace = true
 anyhow = "1.0.104"
 base64 = "0.23.1"
 encoding_rs = "0.8.44"
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 hmac = "0.13"
 sha1 = "0.11"
 # Only for the `testing` feature (an SSH server for tests of the app).
@@ -31,7 +31,7 @@ playterm-i18n = { version = "0.8.3", path = "../playterm-i18n" }
 russh = { version = "0.65.0", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "4.0.0"
 playterm-types = { version = "0.8.3", path = "../playterm-types" }
-sha2 = "0.11"
+sha2 = "0.11.3"
 smallvec = "1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time", "io-util", "macros", "fs"] }
 url = "2.5"
@@ -60,5 +60,5 @@ playterm-config = { version = "0.8.3", path = "../playterm-config" }
 tempfile = "3"
 rand = { version = "0.10", features = ["thread_rng"] }
 tokio = { version = "1.54.1", features = ["test-util", "process"] }
-rcgen = "0.14"
+rcgen = "0.14.12"
 tokio-rustls = "0.26"

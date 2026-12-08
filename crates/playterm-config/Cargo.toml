@@ -9,7 +9,7 @@ license.workspace = true
 argon2 = "0.6.0"
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 # The OS keychain: macOS Keychain, Windows Credential Manager, the Secret Service elsewhere.
 keyring = "4.2.0"
 log = "0.4.35"
