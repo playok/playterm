@@ -13,6 +13,7 @@ use playterm_config::TemplateLayout;
 use playterm_i18n::t;
 
 use crate::icon::{self, MaterialIcon};
+use crate::keys::{self, Shortcut};
 use crate::menu::{self, Command};
 use crate::rdp_view;
 use crate::session::{Session, SessionState};
@@ -63,6 +64,8 @@ pub struct Dock {
     focused: Option<u64>,
     /// Sessions just opened together, to lay out once their tabs exist.
     arrange: Option<(Vec<u64>, TemplateLayout)>,
+    /// The tab group whose `+` button was clicked, so the new session joins that group.
+    new_tab_group: Option<TileId>,
 }
 
 /// What the tabs and panes did this frame.
@@ -92,7 +95,7 @@ impl Dock {
     /// The dock of window `window`: it shows the sessions in that window.
     pub fn new(window: u64) -> Self {
         let tree = egui_tiles::Tree::empty(Id::unique(("playterm-dock", window)));
-        Self { tree, window, shown_active: None, focused: None, arrange: None }
+        Self { tree, window, shown_active: None, focused: None, arrange: None, new_tab_group: None }
     }
 
     /// Adds tabs for new sessions (to the group of the active one), drops those of closed ones
@@ -111,7 +114,13 @@ impl Dock {
             self.tree.remove_recursively(tile);
         }
 
-        let mut group = self.group_of(self.shown_active).or_else(|| self.group_of(active)).or_else(|| self.any_group());
+        let mut group = self
+            .new_tab_group
+            .take()
+            .filter(|&g| matches!(self.tree.tiles.get(g), Some(Tile::Container(Container::Tabs(_)))))
+            .or_else(|| self.group_of(self.shown_active))
+            .or_else(|| self.group_of(active))
+            .or_else(|| self.any_group());
         for s in sessions.iter().filter(|s| s.window == window) {
             if self.tree.tiles.find_pane(&s.id).is_some() {
                 continue;
@@ -256,9 +265,11 @@ impl Dock {
             style,
             dropped: false,
             focused: None,
+            new_tab_group: None,
             out: DockOutput::default(),
         };
         self.tree.ui(&mut behavior, ui);
+        self.new_tab_group = behavior.new_tab_group;
         let mut out = behavior.out;
         out.dragging = self.tree.dragged_id(ui.ctx()).and_then(|t| self.tree.tiles.get_pane(&t).copied());
         if behavior.dropped {
@@ -290,6 +301,7 @@ struct DockView<'a> {
     style: &'a ViewStyle,
     dropped: bool,
     focused: Option<u64>,
+    new_tab_group: Option<TileId>,
     out: DockOutput,
 }
 
@@ -559,6 +571,22 @@ impl Behavior<u64> for DockView<'_> {
         list.response.on_hover_text(t!("dock.the_tabs_of_this_group"));
     }
 
+    /// A `+` button right after the last tab of a group to open a new tab in that group.
+    fn tab_bar_trailing_ui(&mut self, _tiles: &Tiles<u64>, ui: &mut Ui, tile_id: TileId, _tabs: &egui_tiles::Tabs) {
+        ui.push_id((tile_id, "new-tab"), |ui| {
+            ui.add_space(2.0);
+            let name = t!("common.new_tab");
+            let shortcut = keys::hint(Shortcut::NewTab);
+            let tip = if shortcut.is_empty() { name.to_owned() } else { format!("{name} ({shortcut})") };
+            let response = ui.add(icon::icon_button(icon::ADD).frame_when_inactive(false));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            if response.on_hover_text(&tip).clicked() {
+                self.new_tab_group = Some(tile_id);
+                self.out.command = Some(Command::NewTab);
+            }
+        });
+    }
+
     fn tab_bar_height(&self, style: &egui::Style) -> f32 {
         style.spacing.interact_size.y + 8.0
     }
@@ -672,6 +700,21 @@ mod tests {
         dock.apply_arrange(&[1, 2], TemplateLayout::Tabs);
         dock.apply_arrange(&[1], TemplateLayout::Grid);
         assert_eq!(shape(&dock), "Tabs(1 2)");
+    }
+
+    #[test]
+    fn new_tab_button_adds_session_to_clicked_group() {
+        let setup = crate::session::TermSetup { palette: playterm_term::Palette::default(), scrollback: 100 };
+        let mut sessions = vec![Session::local(1, 80, 24, &setup), Session::local(2, 80, 24, &setup)];
+        let mut dock = dock_with(&[&[1], &[2]]);
+        dock.shown_active = Some(1);
+        // Simulate clicking `+` on the inactive second tab group.
+        let second_group = dock.group_of(Some(2)).unwrap();
+        dock.new_tab_group = Some(second_group);
+        sessions.push(Session::local(3, 80, 24, &setup));
+        dock.sync(&sessions, Some(3));
+        assert_eq!(shape(&dock), "Horizontal(Tabs(1) Tabs(2 3))");
+        assert!(dock.new_tab_group.is_none());
     }
 }
 
