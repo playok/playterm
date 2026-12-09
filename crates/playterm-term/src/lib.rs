@@ -8,6 +8,7 @@
 mod charset;
 mod detect;
 mod guard;
+mod keyboard;
 mod log;
 mod palette;
 mod search;
@@ -19,6 +20,7 @@ pub use alacritty_terminal::term::TermMode;
 pub use alacritty_terminal::term::cell::{Cell, Flags};
 pub use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 pub use charset::{Charset, InputEncoder, OutputDecoder};
+pub use keyboard::{KITTY_DISAMBIGUATE, KeyboardMode, ModifyOtherKeys};
 pub use log::{LogMode, SessionLog};
 pub use palette::{Palette, THEMES, Theme};
 pub use search::{SearchDirection, SearchMatch, SearchOptions, TextSearch};

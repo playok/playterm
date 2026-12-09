@@ -6,7 +6,7 @@ use playterm_i18n::{t, tr};
 use playterm_term::{Cell, CursorShape, Flags, Point, Rgb, SearchMatch, SelectionType, Side, TermMode};
 
 use crate::clip_keys::{self, ClipAction};
-use crate::input::{key_bytes, paste_bytes};
+use crate::input::{is_printable_key, key_bytes, paste_bytes};
 use crate::mouse::{self, MouseAction, MouseButton, MouseMods};
 use crate::search_bar::{self, BarAction};
 use crate::session::{Session, SessionState};
@@ -74,8 +74,8 @@ impl UserInput {
         match self {
             UserInput::Text(text) => session.send_text(text),
             UserInput::Key { key, modifiers } => {
-                let app_cursor = session.terminal.term().mode().contains(TermMode::APP_CURSOR);
-                if let Some(bytes) = key_bytes(*key, *modifiers, app_cursor) {
+                let keyboard = session.terminal.keyboard_mode();
+                if let Some(bytes) = key_bytes(*key, *modifiers, keyboard) {
                     session.send_bytes(bytes);
                 }
             }
@@ -235,9 +235,8 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, autofocus: bool, style: &V
 
 fn handle_keyboard(ui: &egui::Ui, session: &mut Session, keys: &ClipboardKeys, alt_is_meta: bool, inputs: &mut Vec<UserInput>) {
     let events = ui.input(|i| i.events.clone());
-    let mode = *session.terminal.term().mode();
-    let app_cursor = mode.contains(TermMode::APP_CURSOR);
-    // Alt+letter is sent as ESC+letter from the key event; drop the text event that may follow.
+    let keyboard = session.terminal.keyboard_mode();
+    // Alt+printable is sent from the key event; drop the text event that may follow.
     let mut skip_text = false;
 
     for event in events {
@@ -251,6 +250,7 @@ fn handle_keyboard(ui: &egui::Ui, session: &mut Session, keys: &ClipboardKeys, a
             Event::Key { key, pressed: true, modifiers, .. }
                 if let Some(action) = clip_keys::terminal_action(key, modifiers, keys, session.terminal.has_selection()) =>
             {
+                skip_text = false;
                 match action {
                     ClipAction::Copy => {
                         copy_selection(ui.ctx(), session);
@@ -263,11 +263,12 @@ fn handle_keyboard(ui: &egui::Ui, session: &mut Session, keys: &ClipboardKeys, a
                 }
             }
             Event::Key { key, pressed: true, modifiers, .. } => {
+                skip_text = false;
                 // Option not as Meta (macOS setting): the character macOS made of it comes as
                 // text; the key itself is sent as without Option.
                 let modifiers = if alt_is_meta { modifiers } else { egui::Modifiers { alt: false, ..modifiers } };
-                if let Some(bytes) = key_bytes(key, modifiers, app_cursor) {
-                    skip_text = modifiers.alt && !modifiers.ctrl;
+                if let Some(bytes) = key_bytes(key, modifiers, keyboard) {
+                    skip_text = modifiers.alt && !modifiers.ctrl && is_printable_key(key);
                     session.send_bytes(bytes);
                     inputs.push(UserInput::Key { key, modifiers });
                 }
@@ -541,9 +542,9 @@ fn handle_wheel(ui: &egui::Ui, session: &mut Session, rect: Rect, cell: CellSize
     if mode.contains(TermMode::ALT_SCREEN) {
         // Full-screen apps (less, vim, ...) have no scrollback: send arrow keys instead.
         if mode.contains(TermMode::ALTERNATE_SCROLL) {
-            let app_cursor = mode.contains(TermMode::APP_CURSOR);
+            let keyboard = session.terminal.keyboard_mode();
             let key = if lines > 0 { egui::Key::ArrowUp } else { egui::Key::ArrowDown };
-            let one = key_bytes(key, egui::Modifiers::NONE, app_cursor).unwrap_or_default();
+            let one = key_bytes(key, egui::Modifiers::NONE, keyboard).unwrap_or_default();
             session.send_bytes(one.repeat(lines.unsigned_abs() as usize));
         }
     } else {
