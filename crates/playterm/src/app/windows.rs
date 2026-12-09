@@ -290,6 +290,7 @@ impl PlaytermApp {
         if !prompt_open {
             self.shortcuts(&ctx);
         }
+        self.dropped_files(&ctx);
         if self.settings.status_bar {
             let session = self.sessions.get(self.active);
             let awake = status_bar::Awake { sleep: self.sleep_guard.active(), screensaver: self.screensaver_guard.active() };

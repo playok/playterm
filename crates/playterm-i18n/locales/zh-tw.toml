@@ -710,6 +710,15 @@ aliases = ["zh-hant"]
 "zmodem.the_server_stopped_answering" = "伺服器停止回應"
 "zmodem.the_server_stopped_the_transfer" = "伺服器已停止傳輸"
 "zmodem.too_many_errors_on_the_line" = "線路錯誤過多"
+"app.ui.connect_to_a_host_first_to_transfer_files" = "請先連線至主機再傳輸檔案。"
+"dialogs.choose_how_to_transfer_files" = "選擇傳輸拖放項目的方式："
+"dialogs.open_sftp_explorer" = "開啟 SFTP 檔案總管"
+"dialogs.send_with_zmodem" = "使用 ZMODEM (rz) 傳送"
+"dialogs.sftp_requires_ssh" = "SFTP 僅適用於 SSH 工作階段。"
+"dialogs.transfer_dropped_files" = "傳輸拖放的檔案"
+"dialogs.upload_with_sftp" = "使用 SFTP 上傳"
+"dialogs.zmodem_sends_files_only" = "ZMODEM 僅能傳送檔案，無法傳送資料夾。"
+"dialogs.zmodem_transfer_in_progress" = "已有 ZMODEM 傳輸正在進行中。"
 
 [format]
 "app.broadcast.cannot_run_macro" = "無法執行巨集「{arg0}」：{e}"
@@ -1014,3 +1023,4 @@ aliases = ["zh-hant"]
 "zmodem.cannot_save" = "無法儲存 {name}：{e}"
 "zmodem.cannot_write" = "無法寫入 {arg0}：{e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "伺服器要求的位置（{pos}）超出檔案結尾"
+"dialogs.zmodem_skips_folders" = "ZMODEM 會略過 {count} 個資料夾，僅傳送檔案。"

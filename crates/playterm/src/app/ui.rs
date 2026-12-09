@@ -193,6 +193,42 @@ impl PlaytermApp {
                     self.close_now(ctx, request);
                 }
             },
+            Modal::DropFiles { session_id, paths } => {
+                let Some(idx) = self.index_of(session_id) else { return };
+                let session = &self.sessions[idx];
+                if session.state != SessionState::Connected || session.is_rdp() {
+                    return;
+                }
+                let tab_title = session.tab_title();
+                let q = dialogs::DropFilesQuestion {
+                    tab_title: &tab_title,
+                    paths: &paths,
+                    can_sftp: session.can_sftp(),
+                    zmodem_busy: session.zmodem_busy_for_drop(),
+                };
+                match dialogs::drop_files(ctx, &q) {
+                    None => self.modal = Some(Modal::DropFiles { session_id, paths }),
+                    Some(dialogs::DropAction::Cancel) => {}
+                    Some(dialogs::DropAction::Zmodem) => {
+                        self.sessions[idx].start_zmodem_drop_upload(paths);
+                    }
+                    Some(dialogs::DropAction::SftpUpload) => {
+                        self.active = idx;
+                        self.sftp_panel = true;
+                        self.sessions[idx].queue_sftp_upload(paths);
+                    }
+                    Some(dialogs::DropAction::OpenSftp) => {
+                        self.active = idx;
+                        self.sftp_panel = true;
+                        let session = &mut self.sessions[idx];
+                        if session.sftp.is_some() {
+                            session.follow_shell_dir(false);
+                        } else {
+                            session.ensure_sftp();
+                        }
+                    }
+                }
+            }
             Modal::ConfirmDelete(id) => {
                 let name = self.store.get(&id).map(|p| p.display_name()).unwrap_or_default();
                 let text = tr!("app.ui.delete_site", name = name);
@@ -441,19 +477,26 @@ impl PlaytermApp {
         }
     }
 
-    /// Files dropped on the window are uploaded into the active session's SFTP directory.
+    /// Files dropped onto the SFTP panel upload straight to SFTP; files dropped onto a connected
+    /// terminal ask whether to send them with ZMODEM (`rz`), upload with SFTP, or open SFTP.
     pub(super) fn dropped_files(&mut self, ctx: &egui::Context) {
         let paths: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| p.exists()).collect());
-        if paths.is_empty() {
+        if paths.is_empty() || self.modal.is_some() {
             return;
         }
-        let panel = self.sftp_panel;
-        match self.sessions.get_mut(self.active).and_then(|s| s.sftp.as_mut()).filter(|_| panel) {
-            Some(browser) => browser.upload_paths(paths),
-            None => {
-                let keys = crate::keys::hint(Shortcut::SftpPanel);
-                self.status = Some(tr!("app.ui.open_the_sftp_explorer_first_to_upload_files", keys = keys))
-            }
+        let pointer = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos()));
+        let on_sftp_panel = self.current_window == MAIN_WINDOW
+            && self.sftp_panel
+            && pointer.is_some_and(|pos| self.sftp_panel_rect.is_some_and(|rect| rect.contains(pos)));
+        let Some(session) = self.sessions.get_mut(self.active) else { return };
+        if on_sftp_panel && session.can_sftp() {
+            session.queue_sftp_upload(paths);
+            return;
+        }
+        if session.state == SessionState::Connected && !session.is_rdp() {
+            self.modal = Some(Modal::DropFiles { session_id: session.id, paths });
+        } else {
+            self.status = Some(t!("app.ui.connect_to_a_host_first_to_transfer_files").to_owned());
         }
     }
 

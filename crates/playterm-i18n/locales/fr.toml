@@ -710,6 +710,15 @@ aliases = []
 "zmodem.the_server_stopped_answering" = "Le serveur a cessé de répondre"
 "zmodem.the_server_stopped_the_transfer" = "Le serveur a arrêté le transfert"
 "zmodem.too_many_errors_on_the_line" = "Trop d’erreurs sur la ligne"
+"app.ui.connect_to_a_host_first_to_transfer_files" = "Connectez-vous d'abord à un hôte pour transférer des fichiers."
+"dialogs.choose_how_to_transfer_files" = "Choisissez comment transférer les éléments déposés :"
+"dialogs.open_sftp_explorer" = "Ouvrir l'explorateur SFTP"
+"dialogs.send_with_zmodem" = "Envoyer avec ZMODEM (rz)"
+"dialogs.sftp_requires_ssh" = "SFTP est disponible dans les sessions SSH."
+"dialogs.transfer_dropped_files" = "Transférer les fichiers déposés"
+"dialogs.upload_with_sftp" = "Téléverser avec SFTP"
+"dialogs.zmodem_sends_files_only" = "ZMODEM ne peut envoyer que des fichiers, pas des dossiers."
+"dialogs.zmodem_transfer_in_progress" = "Un transfert ZMODEM est déjà en cours."
 
 [format]
 "app.broadcast.cannot_run_macro" = "Impossible d’exécuter la macro « {arg0} » : {e}"
@@ -1014,3 +1023,4 @@ aliases = []
 "zmodem.cannot_save" = "Impossible d’enregistrer {name} : {e}"
 "zmodem.cannot_write" = "Impossible d’écrire {arg0} : {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "Le serveur a demandé une position ({pos}) au-delà de la fin du fichier"
+"dialogs.zmodem_skips_folders" = "ZMODEM ignore {count} dossier(s) et envoie uniquement les fichiers."

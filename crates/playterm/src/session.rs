@@ -194,6 +194,15 @@ struct UploadRun {
     drawn: Option<Instant>,
 }
 
+/// Files dropped onto the terminal while waiting for the remote `rz` to announce `ZRINIT`.
+struct PendingZmodemUpload {
+    files: Vec<PathBuf>,
+    started_at: Instant,
+}
+
+/// How long a drop-triggered `rz` waits for the remote ZMODEM header before expiring.
+const PENDING_ZMODEM_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub struct Session {
     pub id: u64,
     charset: Charset,
@@ -273,6 +282,10 @@ pub struct Session {
     zmodem_question: bool,
     /// A ZMODEM upload in progress: the output goes to it instead of the screen.
     zmodem_up: Option<UploadRun>,
+    /// Files waiting for a drop-triggered `rz` to start on the remote side.
+    pending_zmodem_upload: Option<PendingZmodemUpload>,
+    /// Files queued to upload as soon as SFTP opens on this session.
+    pending_sftp_upload: Vec<PathBuf>,
     /// A macro typing into this tab (Tools → Macros).
     macro_run: Option<MacroRun>,
     /// The site's macro after connecting, and whether it is still to run on this connection.
@@ -351,6 +364,8 @@ impl Session {
             zmodem_pick: None,
             zmodem_question: false,
             zmodem_up: None,
+            pending_zmodem_upload: None,
+            pending_sftp_upload: Vec::new(),
             macro_run: None,
             after_connect: None,
             after_connect_pending: false,
@@ -692,6 +707,9 @@ impl Session {
             self.send_raw(reply);
             self.upload_show();
         }
+        if self.pending_zmodem_upload.as_ref().is_some_and(|p| p.started_at.elapsed() >= PENDING_ZMODEM_TIMEOUT) {
+            self.pending_zmodem_upload = None;
+        }
         // The SFTP browser's "terminal's folder" button.
         if self.sftp.as_mut().is_some_and(|b| std::mem::take(&mut b.follow_requested)) {
             self.follow_shell_dir(true);
@@ -753,9 +771,14 @@ impl Session {
                     self.sftp_pending = false;
                     match result {
                         Ok(conn) => {
-                            self.sftp = Some(SftpBrowser::new(conn, self.sftp_start.take()));
+                            let mut browser = SftpBrowser::new(conn, self.sftp_start.take());
+                            if !self.pending_sftp_upload.is_empty() {
+                                browser.upload_paths(std::mem::take(&mut self.pending_sftp_upload));
+                            }
+                            self.sftp = Some(browser);
                         }
                         Err(e) => {
+                            self.pending_sftp_upload.clear();
                             self.notice(&tr!("session.could_not_open_sftp", e = e), "31");
                             self.sftp_error = Some(e);
                         }
@@ -813,6 +836,7 @@ impl Session {
             let reply = run.upload.feed(bytes, Instant::now());
             self.send_raw(reply);
             self.upload_show();
+            self.maybe_start_pending_zmodem_upload();
             return;
         }
         match self.zmodem_detector.scan(bytes) {
@@ -844,17 +868,24 @@ impl Session {
                 }
             }
             Some(Start::Upload { at, rest }) => {
-                // `rz` waits for files from us: the app asks which (the receiver waits a
-                // couple of minutes).
+                // `rz` waits for files from us: if files were dropped onto the terminal, send
+                // them automatically once `ZRINIT` is parsed; otherwise ask the user to pick.
                 self.terminal.feed(&bytes[..at]);
                 self.login = None;
-                let line = t!("session.zmodem_upload_choose_the_files_to_send_ctrl");
-                self.terminal.feed_local(&format!("\r\n\x1b[36m[{}]\x1b[0m\r\n", printable(line)));
+                let has_pending = self.pending_zmodem_upload.as_ref().is_some_and(|p| p.started_at.elapsed() < PENDING_ZMODEM_TIMEOUT);
+                if !has_pending {
+                    self.pending_zmodem_upload = None;
+                    let line = t!("session.zmodem_upload_choose_the_files_to_send_ctrl");
+                    self.terminal.feed_local(&format!("\r\n\x1b[36m[{}]\x1b[0m\r\n", printable(line)));
+                } else {
+                    self.terminal.feed_local("\r\n");
+                }
                 let (upload, reply) = zmodem::Upload::begin(&bytes[rest..], Instant::now());
                 self.zmodem_up = Some(UploadRun { upload, listed: 0, drawn: None });
-                self.upload_question = true;
+                self.upload_question = !has_pending;
                 self.send_raw(reply);
                 self.upload_show();
+                self.maybe_start_pending_zmodem_upload();
             }
         }
     }
@@ -873,6 +904,41 @@ impl Session {
     /// and answer with [`Session::zmodem_files_chosen`].
     pub fn take_upload_question(&mut self) -> bool {
         std::mem::take(&mut self.upload_question)
+    }
+
+    /// Whether a ZMODEM transfer is already active in a way that prevents starting a dropped upload.
+    pub fn zmodem_busy_for_drop(&self) -> bool {
+        self.zmodem.is_some() || self.zmodem_up.as_ref().is_some_and(|r| !r.upload.choosing())
+    }
+
+    /// Sends dropped files via ZMODEM (`rz`): if `rz` is already waiting for files on the remote
+    /// side they are sent right away; otherwise `rz` is typed into the terminal and the files are
+    /// sent as soon as `ZRINIT` arrives.
+    pub fn start_zmodem_drop_upload(&mut self, paths: Vec<PathBuf>) {
+        let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+        if files.is_empty() || self.zmodem_busy_for_drop() || self.state != SessionState::Connected || self.is_rdp() {
+            return;
+        }
+        if self.zmodem_up.as_ref().is_some_and(|r| r.upload.choosing()) {
+            self.upload_question = false;
+            self.pending_zmodem_upload = Some(PendingZmodemUpload { files, started_at: Instant::now() });
+            self.maybe_start_pending_zmodem_upload();
+            return;
+        }
+        self.pending_zmodem_upload = Some(PendingZmodemUpload { files, started_at: Instant::now() });
+        self.send_bytes(b"rz\r".to_vec());
+    }
+
+    fn maybe_start_pending_zmodem_upload(&mut self) {
+        if !self.zmodem_up.as_ref().is_some_and(|r| r.upload.ready()) {
+            return;
+        }
+        let Some(pending) = self.pending_zmodem_upload.take() else { return };
+        if pending.started_at.elapsed() >= PENDING_ZMODEM_TIMEOUT {
+            return;
+        }
+        self.upload_question = false;
+        self.zmodem_files_chosen(Some(pending.files));
     }
 
     /// The files the user picked for the ZMODEM upload; none (or `None`) cancels it.
@@ -1109,6 +1175,7 @@ impl Session {
     fn end_zmodem(&mut self) -> bool {
         self.zmodem_detector = zmodem::Detector::default();
         self.upload_question = false;
+        self.pending_zmodem_upload = None;
         let running = self.zmodem.take().is_some() | self.zmodem_up.take().is_some();
         // Files received completely still wait for their folder; a cut transfer is dropped.
         if self.zmodem_pick.as_ref().is_some_and(|p| p.ended.is_none()) {
@@ -1278,6 +1345,9 @@ impl Session {
         // Typing takes over from a running macro (focus and mouse reports are not typing).
         if !(bytes == b"\x1b[I" || bytes == b"\x1b[O" || bytes.starts_with(b"\x1b[<") || bytes.starts_with(b"\x1b[M")) {
             self.stop_macro();
+        }
+        if bytes.contains(&0x03) {
+            self.pending_zmodem_upload = None;
         }
         // During a ZMODEM download typing does not reach the server; Ctrl+C, Ctrl+X or Esc
         // cancel the download.
@@ -1592,6 +1662,20 @@ impl Session {
         self.shell_dir_request = None;
         self.sftp_pending = false;
         self.sftp_error = None;
+        self.pending_sftp_upload.clear();
+    }
+
+    /// Uploads `paths` through SFTP, opening SFTP first if it is not open yet.
+    pub fn queue_sftp_upload(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() || !self.can_sftp() {
+            return;
+        }
+        if let Some(browser) = &mut self.sftp {
+            browser.upload_paths(paths);
+        } else {
+            self.pending_sftp_upload.extend(paths);
+            self.ensure_sftp();
+        }
     }
 
     /// Starts SFTP for the side panel. Does nothing after a failure on this connection until

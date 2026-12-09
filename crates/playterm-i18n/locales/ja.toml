@@ -710,6 +710,15 @@ aliases = []
 "zmodem.the_server_stopped_answering" = "サーバーが応答しなくなりました"
 "zmodem.the_server_stopped_the_transfer" = "サーバーが転送を停止しました"
 "zmodem.too_many_errors_on_the_line" = "回線のエラーが多すぎます"
+"app.ui.connect_to_a_host_first_to_transfer_files" = "ファイルを転送するには、先にホストへ接続してください。"
+"dialogs.choose_how_to_transfer_files" = "ドロップした項目の転送方法を選択してください:"
+"dialogs.open_sftp_explorer" = "SFTPエクスプローラーを開く"
+"dialogs.send_with_zmodem" = "ZMODEM (rz) で送信"
+"dialogs.sftp_requires_ssh" = "SFTPはSSHセッションで利用できます。"
+"dialogs.transfer_dropped_files" = "ドロップしたファイルを転送"
+"dialogs.upload_with_sftp" = "SFTPでアップロード"
+"dialogs.zmodem_sends_files_only" = "ZMODEMはフォルダーではなくファイルのみ送信できます。"
+"dialogs.zmodem_transfer_in_progress" = "ZMODEM転送がすでに進行中です。"
 
 [format]
 "app.broadcast.cannot_run_macro" = "マクロ「{arg0}」を実行できません：{e}"
@@ -1014,3 +1023,4 @@ aliases = []
 "zmodem.cannot_save" = "{name} を保存できません：{e}"
 "zmodem.cannot_write" = "{arg0} に書き込めません：{e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "サーバーがファイルの末尾を超える位置（{pos}）を要求しました"
+"dialogs.zmodem_skips_folders" = "ZMODEMは{count}個のフォルダーをスキップし、ファイルのみ送信します。"

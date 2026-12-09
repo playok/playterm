@@ -710,6 +710,15 @@ aliases = ["zh-hans", "zh-sg"]
 "zmodem.the_server_stopped_answering" = "服务器停止响应"
 "zmodem.the_server_stopped_the_transfer" = "服务器已停止传输"
 "zmodem.too_many_errors_on_the_line" = "线路错误过多"
+"app.ui.connect_to_a_host_first_to_transfer_files" = "请先连接到主机再传输文件。"
+"dialogs.choose_how_to_transfer_files" = "选择传输拖放项目的方式："
+"dialogs.open_sftp_explorer" = "打开 SFTP 资源管理器"
+"dialogs.send_with_zmodem" = "使用 ZMODEM (rz) 发送"
+"dialogs.sftp_requires_ssh" = "SFTP 仅在 SSH 会话中可用。"
+"dialogs.transfer_dropped_files" = "传输拖放的文件"
+"dialogs.upload_with_sftp" = "使用 SFTP 上传"
+"dialogs.zmodem_sends_files_only" = "ZMODEM 只能发送文件，不能发送文件夹。"
+"dialogs.zmodem_transfer_in_progress" = "已有一个 ZMODEM 传输正在进行中。"
 
 [format]
 "app.broadcast.cannot_run_macro" = "无法运行宏“{arg0}”：{e}"
@@ -1014,3 +1023,4 @@ aliases = ["zh-hans", "zh-sg"]
 "zmodem.cannot_save" = "无法保存 {name}：{e}"
 "zmodem.cannot_write" = "无法写入 {arg0}：{e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "服务器请求的位置（{pos}）超出文件末尾"
+"dialogs.zmodem_skips_folders" = "ZMODEM 将跳过 {count} 个文件夹，仅发送文件。"

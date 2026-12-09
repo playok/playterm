@@ -916,6 +916,8 @@ pub struct Upload {
     escctl: bool,
     streaming: bool,
     buffer: u64,
+    /// True once the receiver's `ZRINIT` header has been parsed so its flags are known.
+    zrinit_seen: bool,
     queue: std::collections::VecDeque<PathBuf>,
     file: Option<Outgoing>,
     sent: Vec<Sent>,
@@ -941,6 +943,7 @@ impl Upload {
             escctl: false,
             streaming: true,
             buffer: 0,
+            zrinit_seen: false,
             queue: Default::default(),
             file: None,
             sent: Vec::new(),
@@ -961,6 +964,11 @@ impl Upload {
     /// Whether the files are still to be picked.
     pub fn choosing(&self) -> bool {
         matches!(self.stage, UpStage::Choosing) && self.outcome.is_none() && self.cancelling.is_none()
+    }
+
+    /// Whether the receiver's `ZRINIT` header has been parsed and the upload is ready for files.
+    pub fn ready(&self) -> bool {
+        self.choosing() && self.zrinit_seen
     }
 
     /// The files to send, in order; none cancels. Returns what to send.
@@ -1114,6 +1122,7 @@ impl Upload {
                 self.escctl = flags & ESCCTL != 0;
                 self.buffer = u16::from_le_bytes([header.data[0], header.data[1]]) as u64;
                 self.streaming = self.buffer == 0 && flags & CANFDX != 0 && flags & CANOVIO != 0;
+                self.zrinit_seen = true;
                 match self.stage {
                     UpStage::Eof => {
                         if let Some(file) = self.file.take() {
