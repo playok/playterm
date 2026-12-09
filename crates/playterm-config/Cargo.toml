@@ -13,9 +13,9 @@ getrandom = "0.4.4"
 # The OS keychain: macOS Keychain, Windows Credential Manager, the Secret Service elsewhere.
 keyring = "4.2.0"
 log = "0.4.35"
-playterm-i18n = { version = "0.8.4", path = "../playterm-i18n" }
-playterm-types = { version = "0.8.4", path = "../playterm-types" }
-playterm-term = { version = "0.8.4", path = "../playterm-term" }
+playterm-i18n = { version = "0.8.5", path = "../playterm-i18n" }
+playterm-types = { version = "0.8.5", path = "../playterm-types" }
+playterm-term = { version = "0.8.5", path = "../playterm-term" }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.8"
 zeroize = "1.9.1"
