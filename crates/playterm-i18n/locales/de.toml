@@ -710,6 +710,15 @@ aliases = []
 "zmodem.the_server_stopped_answering" = "Der Server antwortet nicht mehr"
 "zmodem.the_server_stopped_the_transfer" = "Der Server hat die Übertragung gestoppt"
 "zmodem.too_many_errors_on_the_line" = "Zu viele Leitungsfehler"
+"app.ui.connect_to_a_host_first_to_transfer_files" = "Verbinden Sie sich zuerst mit einem Host, um Dateien zu übertragen."
+"dialogs.choose_how_to_transfer_files" = "Wählen Sie aus, wie die abgelegten Elemente übertragen werden sollen:"
+"dialogs.open_sftp_explorer" = "SFTP-Explorer öffnen"
+"dialogs.send_with_zmodem" = "Mit ZMODEM (rz) senden"
+"dialogs.sftp_requires_ssh" = "SFTP ist in SSH-Sitzungen verfügbar."
+"dialogs.transfer_dropped_files" = "Abgelegte Dateien übertragen"
+"dialogs.upload_with_sftp" = "Mit SFTP hochladen"
+"dialogs.zmodem_sends_files_only" = "ZMODEM kann nur Dateien senden, keine Ordner."
+"dialogs.zmodem_transfer_in_progress" = "Eine ZMODEM-Übertragung läuft bereits."
 
 [format]
 "app.broadcast.cannot_run_macro" = "Makro „{arg0}“ kann nicht ausgeführt werden: {e}"
@@ -1014,3 +1023,4 @@ aliases = []
 "zmodem.cannot_save" = "{name} kann nicht gespeichert werden: {e}"
 "zmodem.cannot_write" = "{arg0} kann nicht geschrieben werden: {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "Der Server hat eine Position ({pos}) hinter dem Dateiende angefordert"
+"dialogs.zmodem_skips_folders" = "ZMODEM überspringt {count} Ordner und sendet nur die Dateien."

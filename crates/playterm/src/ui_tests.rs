@@ -1120,3 +1120,113 @@ fn tab_bar_plus_button_opens_new_tab() {
     harness.run_steps(4);
     assert_eq!(harness.state_mut().test_sessions().len(), 3);
 }
+
+#[derive(Debug)]
+struct TestDroppedFile(std::path::PathBuf);
+
+impl egui::DroppedFile for TestDroppedFile {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+fn drop_files(harness: &mut App, paths: Vec<std::path::PathBuf>) {
+    harness.input_mut().dropped_files =
+        paths.into_iter().map(|p| std::sync::Arc::new(TestDroppedFile(p)) as egui::DroppedFileHandle).collect();
+    harness.run_steps(3);
+}
+
+/// Dropping a file onto a connected Telnet terminal opens the transfer choice dialog; SFTP
+/// buttons are disabled and choosing ZMODEM runs `rz` and sends the dropped file without a picker.
+#[test]
+fn dropping_files_onto_telnet_terminal_sends_with_zmodem() {
+    let dir = tempfile::tempdir().unwrap();
+    let local_dir = dir.path().join("local");
+    let device_dir = dir.path().join("device");
+    std::fs::create_dir_all(&local_dir).unwrap();
+    std::fs::create_dir_all(&device_dir).unwrap();
+    let file = local_dir.join("hello.bin");
+    let data: Vec<u8> = (0u8..=255).cycle().take(4096).collect();
+    std::fs::write(&file, &data).unwrap();
+
+    let (port, saved) = rz_device(device_dir);
+    let mut harness = app(dir.path());
+    click(&mut harness, "빠른 연결");
+    harness.get_by_role(Role::Dialog).get_by_role_and_label(Role::RadioButton, "Telnet").click();
+    harness.run_steps(2);
+    let dialog = harness.get_by_role(Role::Dialog);
+    let inputs: Vec<Node<'_>> = dialog.query_all_by_role(Role::TextInput).collect();
+    type_into(&harness, &inputs[0], "127.0.0.1");
+    type_into(&harness, &inputs[1], &port.to_string());
+    harness.run_steps(2);
+    click(&mut harness, "연결");
+    run_until(&mut harness, "the device's prompt", |h| h.state_mut().test_sessions()[0].screen_contains("device$"));
+
+    drop_files(&mut harness, vec![file]);
+    let dialog = harness.get_by_role(Role::Dialog);
+    assert!(dialog.query_by_label_contains("드롭한 파일 전송").is_some());
+    assert!(dialog.query_by_label_contains("hello.bin").is_some());
+    assert!(button(&harness, "SFTP로 바로 업로드").accesskit_node().is_disabled());
+    assert!(button(&harness, "SFTP 탐색기 열기").accesskit_node().is_disabled());
+
+    click(&mut harness, "ZMODEM (rz)로 전송");
+    run_until(&mut harness, "the dropped file ZMODEM upload to finish", |h| {
+        h.state_mut().test_sessions()[0].screen_contains("ZMODEM 보내기 완료")
+    });
+    let files = saved.recv_timeout(Duration::from_secs(5)).expect("the device received");
+    assert_eq!(files.len(), 1);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), data);
+}
+
+/// Dropping a file onto a connected SSH terminal offers ZMODEM, direct SFTP upload, and opening
+/// the SFTP explorer panel.
+#[test]
+fn dropping_files_onto_ssh_terminal_offers_sftp_open_and_upload() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("remote");
+    let local_dir = dir.path().join("local");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&local_dir).unwrap();
+    let file = local_dir.join("note.txt");
+    std::fs::write(&file, b"dropped over ssh").unwrap();
+
+    let server = playterm_net::testing::SshServer::start(&root);
+    let mut harness = app(dir.path());
+
+    click(&mut harness, "빠른 연결");
+    let dialog = harness.get_by_role(Role::Dialog);
+    let inputs: Vec<Node<'_>> = dialog.query_all_by_role(Role::TextInput).collect();
+    type_into(&harness, &inputs[0], "127.0.0.1");
+    type_into(&harness, &inputs[1], &server.port.to_string());
+    type_into(&harness, &inputs[2], playterm_net::testing::USER);
+    harness.run_steps(2);
+    click(&mut harness, "연결");
+    run_until(&mut harness, "the host key question", |h| has_label_text(h, "알 수 없는 호스트"));
+    click(&mut harness, "신뢰하고 연결");
+    run_until(&mut harness, "the password question", |h| h.query_by_role(Role::PasswordInput).is_some());
+    harness.get_by_role(Role::PasswordInput).type_text(playterm_net::testing::PASSWORD);
+    harness.run_steps(2);
+    click(&mut harness, "확인");
+    run_until(&mut harness, "the shell", |h| {
+        let s = &mut h.state_mut().test_sessions()[0];
+        s.state == SessionState::Connected && s.screen_contains("test shell ready")
+    });
+
+    // Drop onto the terminal -> choose "Open SFTP explorer" (opens panel without uploading).
+    drop_files(&mut harness, vec![file.clone()]);
+    click(&mut harness, "SFTP 탐색기 열기");
+    run_until(&mut harness, "SFTP explorer panel", |h| h.state_mut().test_sessions()[0].sftp.is_some());
+    assert!(!root.join("note.txt").exists(), "Open SFTP must not upload automatically");
+
+    // Drop again on the terminal (left side, away from the right SFTP panel) -> choose "Upload with SFTP".
+    harness.hover_at(egui::pos2(200.0, 300.0));
+    harness.step();
+    drop_files(&mut harness, vec![file]);
+    click(&mut harness, "SFTP로 바로 업로드");
+    run_until(&mut harness, "the uploaded file in remote folder", |_| root.join("note.txt").exists());
+    assert_eq!(std::fs::read(root.join("note.txt")).unwrap(), b"dropped over ssh");
+}

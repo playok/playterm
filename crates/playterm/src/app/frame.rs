@@ -135,16 +135,19 @@ impl eframe::App for PlaytermApp {
         // tab without SFTP (local, Telnet, serial, RDP) it folds into a thin strip, so the
         // terminal keeps its width, and opens again on an SSH tab.
         if self.sftp_panel && !self.sessions.get(self.active).is_some_and(|s| s.sftp.is_some() || s.can_sftp()) {
+            self.sftp_panel_rect = None;
             self.sftp_strip_ui(ui);
         } else {
             let mut sftp_panel = self.sftp_panel;
-            egui::Panel::right("sftp-panel").resizable(true).default_size(340.0).min_size(240.0).drag_to_open(false).show_collapsible(
-                ui,
-                &mut sftp_panel,
-                |ui| self.sftp_panel_ui(ui),
-            );
+            let panel = egui::Panel::right("sftp-panel")
+                .resizable(true)
+                .default_size(340.0)
+                .min_size(240.0)
+                .drag_to_open(false)
+                .show_collapsible(ui, &mut sftp_panel, |ui| self.sftp_panel_ui(ui));
             // Closed with its ✕ (inside) or by dragging the edge (outside).
             self.sftp_panel = self.sftp_panel && sftp_panel;
+            self.sftp_panel_rect = if self.sftp_panel { panel.map(|r| r.response.rect) } else { None };
         }
 
         for session in &mut self.sessions {

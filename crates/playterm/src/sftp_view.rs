@@ -42,6 +42,8 @@ pub struct SftpBrowser {
     loading: bool,
     status: Option<(String, bool)>,
     transfers: Vec<Transfer>,
+    /// Files queued before the initial directory listing finishes.
+    pending_uploads: Vec<PathBuf>,
     prompt: Option<Prompt>,
     /// Where the browser was asked to open, and whether the login directory was already tried
     /// in its place (it is tried once: a failing login directory, or a connection gone, must not
@@ -107,6 +109,7 @@ impl SftpBrowser {
             loading: true,
             status: None,
             transfers: Vec::new(),
+            pending_uploads: Vec::new(),
             prompt: None,
         }
     }
@@ -158,6 +161,10 @@ impl SftpBrowser {
                             self.cwd = path.clone();
                             self.path_input = path;
                             self.entries = entries;
+                            if !self.pending_uploads.is_empty() {
+                                let queued = std::mem::take(&mut self.pending_uploads);
+                                self.upload_paths(queued);
+                            }
                         }
                         Err(e) if self.cwd.is_empty() => {
                             // The first directory could not be listed (no permission, say):
@@ -167,6 +174,8 @@ impl SftpBrowser {
                             if let Some(fallback) = first_listing_fallback(&path, self.fallback_tried) {
                                 self.fallback_tried = true;
                                 self.navigate(fallback);
+                            } else {
+                                self.pending_uploads.clear();
                             }
                         }
                         Err(e) => {
@@ -205,9 +214,11 @@ impl SftpBrowser {
         self.transfers.push(Transfer { id, label, done: 0, total: 0, state, upload, local });
     }
 
-    /// Uploads local files or folders into the current directory.
+    /// Uploads local files or folders into the current directory (or queues them until the
+    /// initial directory listing finishes).
     pub fn upload_paths(&mut self, paths: Vec<PathBuf>) {
         if self.cwd.is_empty() {
+            self.pending_uploads.extend(paths);
             return;
         }
         for path in paths {

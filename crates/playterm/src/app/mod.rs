@@ -96,6 +96,11 @@ enum Modal {
     ConfirmPasswordMacro(broadcast::MacroPlan),
     /// Closing would end connections: asks first; the flag is the "do not ask again" box.
     ConfirmClose(CloseRequest, bool),
+    /// Files dropped onto a connected terminal: choose ZMODEM or SFTP.
+    DropFiles {
+        session_id: u64,
+        paths: Vec<PathBuf>,
+    },
     /// A notice to acknowledge: title and text.
     Notice(String, String),
 }
@@ -280,6 +285,8 @@ pub struct PlaytermApp {
     screensaver_guard: ScreenSaverGuard,
     /// The SFTP explorer side panel is open.
     sftp_panel: bool,
+    /// Last frame's screen rect of the SFTP explorer panel (to tell SFTP drops from terminal drops).
+    sftp_panel_rect: Option<egui::Rect>,
     /// Command input bar under the terminal (shown per `settings.compose_bar`).
     compose: ComposeBar,
     /// Size of the active tab's area in pixels: the size an RDP desktop opened now would get.
@@ -370,6 +377,7 @@ impl PlaytermApp {
             sleep_guard: SleepGuard::default(),
             screensaver_guard: ScreenSaverGuard::default(),
             sftp_panel: false,
+            sftp_panel_rect: None,
             compose: ComposeBar::default(),
             view_px: (1280, 800),
             dock: Dock::default(),

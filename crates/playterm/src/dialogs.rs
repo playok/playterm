@@ -379,6 +379,91 @@ pub fn confirm_close(ctx: &egui::Context, q: &CloseQuestion<'_>, dont_ask: &mut 
     if close && answer.is_none() { Some(false) } else { answer }
 }
 
+/// What the user chose when dropping files onto a connected terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropAction {
+    Zmodem,
+    SftpUpload,
+    OpenSftp,
+    Cancel,
+}
+
+/// Context for the dropped-files transfer dialog.
+pub struct DropFilesQuestion<'a> {
+    pub tab_title: &'a str,
+    pub paths: &'a [std::path::PathBuf],
+    pub can_sftp: bool,
+    pub zmodem_busy: bool,
+}
+
+/// Asks how to transfer files dropped onto a connected terminal: via ZMODEM (`rz`), by
+/// uploading directly with SFTP, or by opening the SFTP explorer panel.
+pub fn drop_files(ctx: &egui::Context, q: &DropFilesQuestion<'_>) -> Option<DropAction> {
+    const SHOWN: usize = 6;
+    let file_count = q.paths.iter().filter(|p| p.is_file()).count();
+    let folder_count = q.paths.iter().filter(|p| p.is_dir()).count();
+    let can_zmodem = file_count > 0 && !q.zmodem_busy;
+    let mut answer = None;
+    let close = modal("drop-files", ctx, |ui| {
+        ui.set_width(460.0);
+        ui.heading(t!("dialogs.transfer_dropped_files"));
+        ui.weak(q.tab_title);
+        ui.add_space(4.0);
+        ui.label(t!("dialogs.choose_how_to_transfer_files"));
+        ui.add_space(4.0);
+        for path in q.paths.iter().take(SHOWN) {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+            let suffix = if path.is_dir() { "/" } else { "" };
+            ui.label(format!("• {name}{suffix}"));
+        }
+        if q.paths.len() > SHOWN {
+            ui.weak(tr!("dialogs.and_more", arg0 = q.paths.len() - SHOWN));
+        }
+        if file_count == 0 {
+            ui.add_space(4.0);
+            ui.weak(t!("dialogs.zmodem_sends_files_only"));
+        } else if q.zmodem_busy {
+            ui.add_space(4.0);
+            ui.weak(t!("dialogs.zmodem_transfer_in_progress"));
+        } else if folder_count > 0 {
+            ui.add_space(4.0);
+            ui.weak(tr!("dialogs.zmodem_skips_folders", count = folder_count));
+        }
+        if !q.can_sftp {
+            ui.add_space(4.0);
+            ui.weak(t!("dialogs.sftp_requires_ssh"));
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            let zmodem = ui.add_enabled(can_zmodem, icon::button(icon::UPLOAD, t!("dialogs.send_with_zmodem"))).on_disabled_hover_text(
+                if q.zmodem_busy { t!("dialogs.zmodem_transfer_in_progress") } else { t!("dialogs.zmodem_sends_files_only") },
+            );
+            if zmodem.clicked() {
+                answer = Some(DropAction::Zmodem);
+            }
+            let sftp_up = ui
+                .add_enabled(q.can_sftp, icon::button(icon::UPLOAD_FOLDER, t!("dialogs.upload_with_sftp")))
+                .on_disabled_hover_text(t!("dialogs.sftp_requires_ssh"));
+            if sftp_up.clicked() {
+                answer = Some(DropAction::SftpUpload);
+            }
+            let sftp_open = ui
+                .add_enabled(q.can_sftp, icon::button(icon::SFTP, t!("dialogs.open_sftp_explorer")))
+                .on_disabled_hover_text(t!("dialogs.sftp_requires_ssh"));
+            if sftp_open.clicked() {
+                answer = Some(DropAction::OpenSftp);
+            }
+        });
+        ui.add_space(6.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add(icon::cancel()).clicked() {
+                answer = Some(DropAction::Cancel);
+            }
+        });
+    });
+    if close && answer.is_none() { Some(DropAction::Cancel) } else { answer }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Help
 
