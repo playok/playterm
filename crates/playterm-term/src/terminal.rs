@@ -12,6 +12,7 @@ use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use crate::charset::{Charset, InputEncoder, OutputDecoder};
 use crate::detect::Detector;
 use crate::guard::OscGuard;
+use crate::keyboard::{KeyboardMode, KeyboardTracker};
 use crate::log::{LogMode, SessionLog};
 use crate::palette::Palette;
 
@@ -97,6 +98,8 @@ pub struct Terminal {
     parser: Processor<StdSyncHandler>,
     /// Holds back OSC strings until complete and drops oversized ones (see `guard`).
     guard: OscGuard,
+    /// Tracks Kitty keyboard protocol and xterm `modifyOtherKeys` state alongside `term`.
+    keyboard: KeyboardTracker,
     decoder: OutputDecoder,
     encoder: InputEncoder,
     events: mpsc::Receiver<Event>,
@@ -126,6 +129,7 @@ impl Terminal {
             term: Term::new(config, &size, listener.clone()),
             parser: Processor::new(),
             guard: OscGuard::default(),
+            keyboard: KeyboardTracker::default(),
             decoder: OutputDecoder::new(charset),
             encoder: InputEncoder::new(charset),
             events: rx,
@@ -178,6 +182,11 @@ impl Terminal {
         {
             log_error = Some(e);
         }
+        // Run the keyboard protocol tracker before `self.parser` so a combined query like
+        // `CSI ? u` + `CSI c` replies in the expected order (Kitty reply before DA1).
+        for reply in self.keyboard.advance(utf8, true) {
+            self.listener.send_event(Event::PtyWrite(reply));
+        }
         self.parser.advance(&mut self.term, utf8);
         if let Some(e) = log_error {
             self.fail_log(e);
@@ -213,7 +222,9 @@ impl Terminal {
         if let Some(auto) = &mut self.auto {
             auto.record(Segment::Local(text.to_owned()), text.len());
         }
-        self.parser.advance(&mut self.term, self.guard.filter(text.as_bytes()));
+        let utf8 = self.guard.filter(text.as_bytes());
+        let _ = self.keyboard.advance(utf8, false);
+        self.parser.advance(&mut self.term, utf8);
     }
 
     /// Switches the wire charset (when a tab connects to a different host). With
@@ -266,16 +277,24 @@ impl Terminal {
         self.term = Term::new(config, &self.size, self.listener.clone());
         self.parser = Processor::new();
         self.guard = OscGuard::default();
+        self.keyboard = KeyboardTracker::default();
         // The log has this output already; replaying must not write it twice.
         let log = self.log.take();
-        self.parser.advance(&mut self.term, self.guard.filter(prefix.as_bytes()));
+        let prefix_utf8 = self.guard.filter(prefix.as_bytes());
+        let _ = self.keyboard.advance(prefix_utf8, false);
+        self.parser.advance(&mut self.term, prefix_utf8);
         for segment in segments {
             match segment {
                 Segment::Remote(bytes) => {
                     let utf8 = self.guard.filter(self.decoder.decode(&bytes));
+                    let _ = self.keyboard.advance(utf8, false);
                     self.parser.advance(&mut self.term, utf8);
                 }
-                Segment::Local(text) => self.parser.advance(&mut self.term, self.guard.filter(text.as_bytes())),
+                Segment::Local(text) => {
+                    let utf8 = self.guard.filter(text.as_bytes());
+                    let _ = self.keyboard.advance(utf8, false);
+                    self.parser.advance(&mut self.term, utf8);
+                }
             }
         }
         self.log = log;
@@ -311,8 +330,10 @@ impl Terminal {
 
     /// Turns off what a remote program may have left on: alternate screen, origin mode and
     /// scroll region, line-drawing character set, insert mode, application keys, mouse
-    /// reporting, bracketed paste, hidden cursor, colors. The cursor stays where it is.
+    /// reporting, bracketed paste, extended keyboard protocols, hidden cursor, colors. The cursor
+    /// stays where it is.
     pub fn reset_modes(&mut self) {
+        self.keyboard.reset();
         // Back to the normal screen first; that also restores its cursor.
         self.feed_local("\x1b[?1049l");
         let cursor = self.term.grid().cursor.point;
@@ -322,6 +343,15 @@ impl Terminal {
              \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l",
         );
         self.feed_local(&format!("\x1b[{};{}H", cursor.line.0 + 1, cursor.column.0 + 1));
+    }
+
+    /// Active keyboard encoding modes (`APP_CURSOR`, Kitty keyboard protocol, `modifyOtherKeys`).
+    pub fn keyboard_mode(&self) -> KeyboardMode {
+        KeyboardMode {
+            app_cursor: self.term.mode().contains(alacritty_terminal::term::TermMode::APP_CURSOR),
+            kitty_flags: self.keyboard.kitty_flags(),
+            modify_other_keys: self.keyboard.modify_other_keys(),
+        }
     }
 
     /// Encodes user-typed text into the wire charset.
@@ -762,5 +792,38 @@ mod tests {
         let text = std::fs::read_to_string(&text_path).unwrap();
         assert!(text.ends_with("\r\n한\r\n"), "{text:?}");
         assert!(!text.contains("local") && !text.contains("after"));
+    }
+
+    #[test]
+    fn kitty_keyboard_query_replies_before_da1_and_resets() {
+        let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+        // Typical TUI probe: Kitty query followed by Primary DA.
+        t.feed(b"\x1b[?u\x1b[c");
+        let events = t.take_events();
+        assert!(
+            matches!(events.as_slice(), [TerminalEvent::Reply(kitty), TerminalEvent::Reply(da)] if kitty == b"\x1b[?0u" && da.starts_with(b"\x1b[?")),
+            "{events:?}"
+        );
+
+        t.feed(b"\x1b[>1u\x1b[>4;2m");
+        let mode = t.keyboard_mode();
+        assert!(mode.kitty_disambiguate());
+        assert_eq!(mode.modify_other_keys, crate::ModifyOtherKeys::All);
+
+        t.reset_modes();
+        let after = t.keyboard_mode();
+        assert!(!after.kitty_disambiguate());
+        assert_eq!(after.modify_other_keys, crate::ModifyOtherKeys::Off);
+    }
+
+    #[test]
+    fn auto_charset_redraw_preserves_keyboard_mode_without_duplicate_replies() {
+        let mut t = Terminal::new(30, 5, Charset::Auto, 100);
+        t.feed(b"\x1b[?u\x1b[>1u");
+        t.feed(&cp949("환영합니다\r\n"));
+        assert_eq!(t.detected_charset(), Some(Charset::Cp949));
+        assert!(t.keyboard_mode().kitty_disambiguate());
+        let replies: Vec<_> = t.take_events().into_iter().filter(|e| matches!(e, TerminalEvent::Reply(_))).collect();
+        assert_eq!(replies, vec![TerminalEvent::Reply(b"\x1b[?0u".to_vec())]);
     }
 }

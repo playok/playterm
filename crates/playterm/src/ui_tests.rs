@@ -1035,6 +1035,64 @@ fn screensaver_status_and_menu_toggle_the_same_guard() {
     assert_eq!(status(&harness), Some(Toggled::False));
 }
 
+/// A remote TUI that enables the Kitty keyboard protocol receives CSI u sequences for
+/// Shift+Enter and Ctrl+Enter while plain Enter stays CR (#282).
+#[test]
+fn modified_enter_sends_kitty_sequences_in_connected_session() {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    let received = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let received_server = Arc::clone(&received);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        let _ = stream.write_all(b"\x1b[?u\x1b[c\x1b[>1uclaude> ");
+        let mut buf = [0u8; 256];
+        while let Ok(n) = stream.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            received_server.lock().unwrap().extend_from_slice(&buf[..n]);
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = app(dir.path());
+    click(&mut harness, "빠른 연결");
+    let dialog = harness.get_by_role(Role::Dialog);
+    dialog.get_by_role_and_label(Role::RadioButton, "Raw TCP").click();
+    harness.run_steps(2);
+    let dialog = harness.get_by_role(Role::Dialog);
+    let inputs: Vec<Node<'_>> = dialog.query_all_by_role(Role::TextInput).collect();
+    type_into(&harness, &inputs[0], "127.0.0.1");
+    type_into(&harness, &inputs[1], &port.to_string());
+    harness.run_steps(2);
+    click(&mut harness, "연결");
+    run_until(&mut harness, "remote TUI prompt and Kitty mode", |h| {
+        h.state_mut()
+            .test_sessions()
+            .iter_mut()
+            .any(|s| s.state == SessionState::Connected && s.screen_contains("claude>") && s.terminal.keyboard_mode().kitty_disambiguate())
+    });
+
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+    harness.step();
+    harness.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Enter);
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+
+    let expected_keys = b"\x1b[13;2u\x1b[13;5u\r";
+    run_until(&mut harness, "Kitty reply and modified Enter bytes", |_| {
+        let bytes = received.lock().unwrap();
+        bytes.ends_with(expected_keys)
+    });
+    let bytes = received.lock().unwrap().clone();
+    assert!(bytes.starts_with(b"\x1b[?0u"), "expected Kitty query reply before DA1: {bytes:?}");
+}
+
 /// The `+` button to the right of the tabs opens a new tab even while a remote session is active
 /// and when the toolbar is hidden.
 #[test]

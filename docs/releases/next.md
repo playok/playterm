@@ -8,7 +8,7 @@ UNRELEASED — v0.8.4 이후 개발 변경을 여기에 기록합니다. v0.8.4�
 
 ## Fixes
 
-- 아직 없습니다.
+- SSH 등 원격 세션에서 Claude Code 같은 TUI 프로그램이 확장 키보드 프로토콜(Kitty keyboard protocol / xterm `modifyOtherKeys`)을 활성화했을 때 `Shift+Enter`, `Ctrl+Enter`, `Alt+Enter` 줄바꿈 입력이 일반 `Enter`로 전송되던 문제를 수정했습니다(#282).
 
 ## Compatibility and update notes
 
