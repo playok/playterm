@@ -1092,3 +1092,31 @@ fn modified_enter_sends_kitty_sequences_in_connected_session() {
     let bytes = received.lock().unwrap().clone();
     assert!(bytes.starts_with(b"\x1b[?0u"), "expected Kitty query reply before DA1: {bytes:?}");
 }
+
+/// The `+` button to the right of the tabs opens a new tab even while a remote session is active
+/// and when the toolbar is hidden.
+#[test]
+fn tab_bar_plus_button_opens_new_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = fake_device();
+    let mut harness = app(dir.path());
+    connect_telnet(&mut harness, port);
+    assert_eq!(harness.state_mut().test_sessions().len(), 1);
+    assert_eq!(harness.state_mut().test_sessions()[0].state, SessionState::Connected);
+
+    // Both the toolbar and the tab bar have a "새 탭" button; the tab bar's `+` sits below the toolbar.
+    let mut new_tab_buttons: Vec<Node<'_>> = harness.query_all_by_role_and_label(Role::Button, "새 탭").collect();
+    assert_eq!(new_tab_buttons.len(), 2, "toolbar and tab bar each offer a new-tab button");
+    new_tab_buttons.sort_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y));
+    new_tab_buttons[1].click();
+    harness.run_steps(4);
+    assert_eq!(harness.state_mut().test_sessions().len(), 2);
+    assert_eq!(harness.state_mut().test_sessions()[1].state, SessionState::Local);
+
+    // With the toolbar hidden, the tab bar's `+` button remains available and opens another tab.
+    menu(&mut harness, "보기", "도구 모음");
+    let tab_plus = harness.get_by_role_and_label(Role::Button, "새 탭");
+    tab_plus.click();
+    harness.run_steps(4);
+    assert_eq!(harness.state_mut().test_sessions().len(), 3);
+}
