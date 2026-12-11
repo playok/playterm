@@ -34,7 +34,7 @@ Las imágenes muestran la interfaz en coreano. Puedes seleccionar español en lo
 
 Descarga el paquete adecuado para tu sistema operativo y CPU desde [GitHub Releases](https://github.com/playok/playterm/releases).
 
-- **Windows:** descomprime el ZIP y ejecuta `playterm.exe`. No necesitas instalar el redistribuible de VC++. A partir de la próxima versión, los paquetes estándar llevarán ejecutables sin comprimir y habrá paquetes UPX opcionales; comprueba el formato en las notas de cada versión.
+- **Windows:** descomprime el ZIP y ejecuta `playterm.exe`. No necesitas instalar el redistribuible de VC++. Los ejecutables no están comprimidos (sin UPX), para que los antivirus no los bloqueen por error.
 - **macOS 11 o posterior:** abre el DMG y arrastra `playterm.app` a Applications; también puedes usar el ZIP. Consulta las notas de la versión y la [guía de macOS en inglés](README.en.md#macos-app) para la firma, la notarización y el primer inicio.
 - La instalación de actualizaciones desde la aplicación solo está disponible en Windows. En macOS se abre la página de descarga.
 

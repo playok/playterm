@@ -58,24 +58,52 @@ cargo build --release
 - **Windows ARM64에서는 clang도 필요합니다** (암호 라이브러리 `ring` 빌드용):
   `winget install LLVM.LLVM` 후 `C:\Program Files\LLVM\bin` 을 PATH에 추가.
 
+### Windows 개발 환경 설치 (새 PC)
+
+PowerShell 에서 한 번만 실행합니다. Build Tools 는 C++ 도구를 ARM64·x64 둘 다 넣어야 `release.cmd` 가 두 아키텍처를 모두 빌드합니다.
+
+```powershell
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --includeRecommended"
+winget install LLVM.LLVM
+winget install Rustlang.Rustup              # ARM64 PC 에서는 --architecture arm64 를 붙이세요 (아래 참고)
+# 새 터미널을 연 뒤
+rustup default stable
+rustup component add clippy rustfmt
+rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+```
+
+**Windows ARM64 (Snapdragon 등) 에서 겪은 점**
+
+- **Git Bash 는 x64 에뮬레이션으로 돕니다.** 그 안에서는 `$PROCESSOR_ARCHITECTURE` 가 `AMD64` 로 나와 x64 PC 처럼 보입니다.
+  아키텍처는 PowerShell 에서 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 로 확인하세요(`Arm64`).
+- rustup 은 **ARM64 판**을 설치해야 합니다(`winget install Rustlang.Rustup --architecture arm64`). x64 판을 깔면 컴파일러가 에뮬레이션으로 돌아 느리고,
+  기본 타깃도 x64 가 됩니다. 설치 뒤 `rustc -vV` 의 `host:` 가 `aarch64-pc-windows-msvc` 인지 확인합니다.
+- winget 은 ARM64 PC 에 LLVM ARM64 판(`woa64`)을 설치합니다. 그대로 쓰면 되고, 이 clang 으로 x64 교차 빌드(`--target x86_64-pc-windows-msvc`)도 됩니다.
+- Build Tools 의 `VCTools` 워크로드만으로는 대상 아키텍처 도구가 빠질 수 있으니 `VC.Tools.ARM64`·`VC.Tools.x86.x64` 를 명시합니다.
+- 설치가 바꾼 PATH(`%USERPROFILE%\.cargo\bin`, LLVM)는 **새로 연 터미널부터** 적용됩니다. `build.cmd`·`release.cmd` 는 LLVM 경로를 스스로 넣지만,
+  `cargo build` 를 직접 쓸 때는 LLVM 이 PATH 에 있어야 합니다.
+- PowerShell 에서는 현재 폴더의 스크립트를 `.\build.cmd` 처럼 경로를 붙여 실행합니다.
+- ARM64 PC 에서 만든 x64 exe 는 실행해도 ARM64 의 x64 에뮬레이션 위에서 도는 것이므로, 네이티브 x64 시험을 대신하지 않습니다.
+- 참고 시간(Snapdragon X2 Elite, 처음 빌드): ARM64 릴리스 약 3분, x64 교차 릴리스 약 2분 30초.
+
 ### 스크립트 (cmd)
 
 | 명령 | 하는 일 |
 |---|---|
 | `build.cmd` | 릴리스 빌드 → `target\release\playterm.exe` (`build.cmd debug` 는 디버그 빌드) |
-| `release.cmd` | clippy 검사 → 테스트 → ARM64·x64 기본 미압축 및 선택형 UPX 패키지 → `dist\` 에 zip 과 `SHA256SUMS.txt` (`release.cmd x64` 처럼 하나만도 가능, `noupx` 는 기본 패키지만) |
+| `release.cmd` | clippy 검사 → 테스트 → ARM64·x64 패키지 → `dist\` 에 zip 과 `SHA256SUMS.txt` (`release.cmd x64` 처럼 하나만도 가능) |
 
 두 스크립트 모두 LLVM(clang) 경로를 알아서 PATH 에 넣고, `--locked` 로 빌드해 `Cargo.lock` 에 적힌 의존성 버전만 씁니다.
 `release.cmd` 는 커밋하지 않은 변경이 있으면 멈춥니다(시험용 패키지는 `release.cmd dirty`).
 
 ### GitHub 릴리스 (자동 빌드)
 
-`v` 로 시작하는 태그를 푸시하면 GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 clippy 검사 → 테스트 → x64·ARM64 기본 미압축 및 선택형 UPX 패키지를,
-macOS 에서 테스트 → arm64·x64 `playterm.app` DMG·zip(ad-hoc 서명)을 만들고, 둘 다 성공하면 그 태그의 릴리스에 DMG 두 개, zip 여섯 개와 `SHA256SUMS.txt`,
+`v` 로 시작하는 태그를 푸시하면 GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 clippy 검사 → 테스트 → x64·ARM64 패키지를,
+macOS 에서 테스트 → arm64·x64 `playterm.app` DMG·zip(ad-hoc 서명)을 만들고, 둘 다 성공하면 그 태그의 릴리스에 DMG 두 개, zip 네 개와 `SHA256SUMS.txt`,
 그 서명 `SHA256SUMS.txt.sig`, macOS DMG·zip 의 `SHA256SUMS-macos.txt` 를 올립니다. 태그는 `Cargo.toml` 의 버전과 같아야 합니다.
 
 코드 서명은 저장소 시크릿이 있을 때만 합니다(없으면 지금처럼 서명 없이 / ad-hoc). 릴리스 설명도 그에 맞춰 바뀝니다.
-- Windows: `WINDOWS_CERT_PFX`(.pfx 의 base64), `WINDOWS_CERT_PASSWORD` → UPX 압축 뒤 `signtool` 로 서명(SHA-256, 타임스탬프). 직접 할 때는 `package.ps1 -CodeSign`.
+- Windows: `WINDOWS_CERT_PFX`(.pfx 의 base64), `WINDOWS_CERT_PASSWORD` → `signtool` 로 서명(SHA-256, 타임스탬프). 직접 할 때는 `package.ps1 -CodeSign`.
 - macOS: `MACOS_CERT_P12`(Developer ID Application .p12 의 base64), `MACOS_CERT_PASSWORD` → hardened runtime 서명,
   `MACOS_NOTARY_APPLE_ID`·`MACOS_NOTARY_TEAM_ID`·`MACOS_NOTARY_PASSWORD` 까지 있으면 공증. 인증서는 작업 전용 키체인에 넣고 끝나면 지웁니다.
 
@@ -95,14 +123,11 @@ Actions 탭에서 **Release → Run workflow** 로 직접 실행하면 릴리스
 
 ```powershell
 rustup target add x86_64-pc-windows-msvc     # 최초 1회
-release.cmd                                  # 또는: pwsh scripts\package.ps1 -BothVariants (검사·테스트 없이 두 변형 패키지만)
+release.cmd                                  # 또는: pwsh scripts\package.ps1 (검사·테스트 없이 패키지만)
 ```
 
-- 기본 `playterm-<버전>-windows-<아키텍처>.zip`의 exe는 미압축이며, 선택형 `-upx.zip`의 exe만 **UPX**로 압축합니다. 기존 및 UPX 사용자의 자동 업데이트도 기본 미압축판을 선택합니다. 이 정책은 다음 릴리스부터 적용됩니다.
-  UPX 는 환경변수 `UPX_EXE`(경로나 명령 이름)와 그 SHA-256 을 담은 `UPX_SHA256` 으로
-  지정하거나, 없으면 고정 버전(5.3.0)을 공식 GitHub 릴리스에서 `tools\upx` 로 한 번 받아 씁니다. 받은 zip 과 그 안의 `upx.exe` 는 SHA-256 을 확인하고,
-  실행할 때마다 `upx.exe` 를 새 임시 폴더에 복사해 그 사본을 실행 직전에 다시 확인한 뒤 실행합니다(ARM64 exe 는 UPX 5.3.0 이상 필요). 압축된 exe 는 창(프로세스)마다 메모리에서 풀리므로 창을 여러 개 띄우면 메모리를 조금 더 씁니다.
-  UPX 압축 exe 는 백신이 오탐하는 경우가 있으니, 필요하면 `release.cmd noupx` 로 압축 없이 만드세요.
+- `playterm-<버전>-windows-<아키텍처>.zip` 의 exe 는 **압축하지 않습니다(UPX 미사용)**. UPX 같은 실행 파일 압축은 백신이 오탐·차단하는 일이 잦아
+  더 이상 `-upx.zip` 패키지를 만들지 않습니다. 예전 UPX 판 사용자도 앱 안 업데이트로 미압축 기본 패키지를 받습니다.
 - C 런타임을 정적으로 링크하므로(`.cargo/config.toml`) VC++ 재배포 패키지 없이 실행됩니다.
 - DLL 은 System32 에서만 불러옵니다(`/DEPENDENTLOADFLAG` 링크 옵션과 시작 시 `SetDefaultDllDirectories`). exe 와 같은 폴더(예: 다운로드 폴더)에
   같은 이름의 DLL 이 있어도 쓰이지 않습니다.
