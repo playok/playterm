@@ -12,7 +12,7 @@
 #
 # Code signing, when its repository secrets are set (without them the builds are as before):
 #   Windows  WINDOWS_CERT_PFX (base64 of the .pfx), WINDOWS_CERT_PASSWORD
-#            -> playterm.exe signed with signtool (SHA-256, timestamped) after UPX
+#            -> playterm.exe signed with signtool (SHA-256, timestamped)
 #   macOS    MACOS_CERT_P12 (base64 of a "Developer ID Application" .p12), MACOS_CERT_PASSWORD
 #            -> the apps signed with the hardened runtime; with MACOS_NOTARY_APPLE_ID,
 #            MACOS_NOTARY_TEAM_ID and MACOS_NOTARY_PASSWORD (app-specific) also notarized and stapled
@@ -83,7 +83,7 @@ jobs:
           WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          $options = @{ BothVariants = $true; SkipBuild = $true }
+          $options = @{ SkipBuild = $true }
           if ($env:GITHUB_REF -like "refs/tags/*") { $options.Sign = $true }
           if ($env:WINDOWS_CERT_PFX) { $options.CodeSign = $true }
           ./scripts/package.ps1 @options
@@ -225,9 +225,9 @@ jobs:
           set -eu
           ls -l dist
           if [ "$CODESIGNED" = true ]; then
-            windows_note="The Windows executables are code-signed. The standard ZIPs are uncompressed; optional -upx ZIPs contain UPX-compressed executables."
+            windows_note="The Windows executables are code-signed. The executables are not compressed (no UPX)."
           else
-            windows_note="The Windows executables are not code-signed, so Windows SmartScreen may warn on the first run. The standard ZIPs are uncompressed; optional -upx ZIPs contain UPX-compressed executables."
+            windows_note="The Windows executables are not code-signed, so Windows SmartScreen may warn on the first run. The executables are not compressed (no UPX)."
           fi
           if [ "$NOTARIZED" = true ]; then
             macos_note="The macOS apps are signed with a Developer ID and notarized by Apple."
@@ -247,16 +247,12 @@ jobs:
           |---|---|
           | ${tick}playterm-*-windows-x64.zip${tick} | Intel / AMD 64-bit Windows (portable: unzip and run ${tick}playterm.exe${tick}) |
           | ${tick}playterm-*-windows-arm64.zip${tick} | ARM64 Windows (Snapdragon, ...) |
-          | ${tick}playterm-*-windows-x64-upx.zip${tick} | Optional smaller UPX executable for x64 Windows |
-          | ${tick}playterm-*-windows-arm64-upx.zip${tick} | Optional smaller UPX executable for ARM64 Windows |
           | ${tick}playterm-*-macos-arm64.dmg${tick} | Apple silicon Macs, macOS 11 or later (open it and drag ${tick}playterm.app${tick} to Applications) |
           | ${tick}playterm-*-macos-x64.dmg${tick} | Intel Macs, macOS 11 or later |
           | ${tick}playterm-*-macos-arm64.zip${tick} | The same app for Apple silicon as a ZIP (unzip and move ${tick}playterm.app${tick} to Applications) |
           | ${tick}playterm-*-macos-x64.zip${tick} | The same app for Intel Macs as a ZIP |
 
           $windows_note
-
-          UPX can trigger antivirus false positives. The uncompressed variant does not guarantee their absence. Automatic updates select the standard, uncompressed package for both variants, including existing UPX installations.
 
           $macos_note
 

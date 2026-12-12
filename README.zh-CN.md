@@ -34,7 +34,7 @@ playterm 是使用 Rust（egui、alacritty_terminal、russh、IronRDP）开发�
 
 从 [GitHub Releases](https://github.com/playok/playterm/releases)下载适合操作系统和 CPU 的软件包。
 
-- **Windows：**解压 ZIP 后运行 `playterm.exe`，无需另行安装 VC++ 运行时。后续发行版的标准软件包使用未压缩可执行文件，并提供可选 UPX 软件包；具体格式请查看对应发行说明。
+- **Windows：**解压 ZIP 后运行 `playterm.exe`，无需另行安装 VC++ 运行时。可执行文件未经压缩（不使用 UPX），以免被杀毒软件误报拦截。
 - **macOS 11 及以上：**打开 DMG，将 `playterm.app` 拖到 Applications，也可使用 ZIP。签名、公证和首次启动说明见发行说明及 [macOS 详细指南（英文）](README.en.md#macos-app)。
 - 应用内自动安装更新仅支持 Windows。macOS 会打开新版本的下载页面。
 

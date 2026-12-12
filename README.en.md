@@ -60,24 +60,52 @@ cargo build --release
 - **On Windows ARM64 you also need clang** (to build the crypto library `ring`):
   `winget install LLVM.LLVM`, then add `C:\Program Files\LLVM\bin` to PATH.
 
+### Setting up Windows for development (new PC)
+
+Run once in PowerShell. The Build Tools need the C++ tools for both ARM64 and x64, so that `release.cmd` can build both architectures.
+
+```powershell
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --includeRecommended"
+winget install LLVM.LLVM
+winget install Rustlang.Rustup              # on an ARM64 PC add --architecture arm64 (see below)
+# then, in a new terminal
+rustup default stable
+rustup component add clippy rustfmt
+rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+```
+
+**Notes from Windows ARM64 (Snapdragon and the like)**
+
+- **Git Bash runs under x64 emulation.** Inside it `$PROCESSOR_ARCHITECTURE` says `AMD64`, so the PC looks like an x64 one.
+  Check the architecture in PowerShell with `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` (`Arm64`).
+- Install the **ARM64 rustup** (`winget install Rustlang.Rustup --architecture arm64`). With the x64 one the compiler runs emulated (slower)
+  and the default target is x64. Afterwards `rustc -vV` should say `host: aarch64-pc-windows-msvc`.
+- On an ARM64 PC winget installs the ARM64 LLVM (`woa64`). That is fine; the same clang also handles the x64 cross build (`--target x86_64-pc-windows-msvc`).
+- The `VCTools` workload alone may leave out the tools for the other architecture, so name `VC.Tools.ARM64` and `VC.Tools.x86.x64` explicitly.
+- The PATH changes made by the installers (`%USERPROFILE%\.cargo\bin`, LLVM) apply **only to terminals opened afterwards**. `build.cmd` and
+  `release.cmd` add LLVM themselves, but a plain `cargo build` needs LLVM on PATH.
+- In PowerShell, run a script in the current folder with its path: `.\build.cmd`.
+- An x64 exe built on an ARM64 PC runs there under x64 emulation; that is no substitute for testing on native x64.
+- For reference (Snapdragon X2 Elite, first build): ARM64 release about 3 minutes, x64 cross release about 2.5 minutes.
+
 ### Scripts (cmd)
 
 | Command | What it does |
 |---|---|
 | `build.cmd` | Release build → `target\release\playterm.exe` (`build.cmd debug` for a debug build) |
-| `release.cmd` | clippy → tests → ARM64 and x64 standard uncompressed and optional UPX packages → zips and `SHA256SUMS.txt` in `dist\` (`release.cmd x64` builds one architecture; `noupx` creates standard packages only) |
+| `release.cmd` | clippy → tests → ARM64 and x64 packages → zips and `SHA256SUMS.txt` in `dist\` (`release.cmd x64` builds one architecture) |
 
 Both scripts put LLVM (clang) on PATH by themselves and build with `--locked`, so only the dependency versions in `Cargo.lock` are used.
 `release.cmd` stops when there are uncommitted changes (`release.cmd dirty` makes a test package anyway).
 
 ### GitHub releases (automatic build)
 
-Pushing a tag that starts with `v` runs GitHub Actions (`.github/workflows/release.yml`): on Windows clippy → tests → x64 and ARM64 packages
-(standard uncompressed and optional UPX), on macOS tests → arm64 and x64 `playterm.app` DMGs and zips (signed ad hoc). When both succeed, the two DMGs and six zips are uploaded with
+Pushing a tag that starts with `v` runs GitHub Actions (`.github/workflows/release.yml`): on Windows clippy → tests → x64 and ARM64 packages,
+on macOS tests → arm64 and x64 `playterm.app` DMGs and zips (signed ad hoc). When both succeed, the two DMGs and four zips are uploaded with
 `SHA256SUMS.txt`, its signature `SHA256SUMS.txt.sig` and `SHA256SUMS-macos.txt` (for the macOS DMGs and zips) to that tag's release. The tag must match the version in `Cargo.toml`.
 
 Code signing happens only when its repository secrets are set (without them, as before: unsigned / ad hoc); the release notes follow.
-- Windows: `WINDOWS_CERT_PFX` (base64 of the .pfx), `WINDOWS_CERT_PASSWORD` → signed with `signtool` after UPX (SHA-256, timestamped). By hand: `package.ps1 -CodeSign`.
+- Windows: `WINDOWS_CERT_PFX` (base64 of the .pfx), `WINDOWS_CERT_PASSWORD` → signed with `signtool` (SHA-256, timestamped). By hand: `package.ps1 -CodeSign`.
 - macOS: `MACOS_CERT_P12` (base64 of a Developer ID Application .p12), `MACOS_CERT_PASSWORD` → hardened-runtime signature, and with
   `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_TEAM_ID`, `MACOS_NOTARY_PASSWORD` notarized too. The certificate goes into a keychain of the job's own, deleted at its end.
 
@@ -97,13 +125,11 @@ Running it by hand from the Actions tab (**Release → Run workflow**) makes no 
 
 ```powershell
 rustup target add x86_64-pc-windows-msvc     # once
-release.cmd                                  # or: pwsh scripts\package.ps1 -BothVariants (both variants, package only, no checks or tests)
+release.cmd                                  # or: pwsh scripts\package.ps1 (packages only, no checks or tests)
 ```
 
-- Starting with the next release, standard `playterm-<version>-windows-<arch>.zip` executables are uncompressed. Optional `-upx.zip` executables use **UPX**. Automatic updates select the standard uncompressed package for all installations, including UPX users. Set `UPX_EXE` (a path or command name) with `UPX_SHA256`, its SHA-256, or the
-  script downloads a pinned version (5.3.0) once from the official GitHub release into `tools\upx`. The zip and the `upx.exe` in it are checked
-  against SHA-256, and each run copies `upx.exe` to a new temporary folder and checks that copy right before running it (ARM64 exes need UPX 5.3.0 or newer). A compressed exe is unpacked in memory by each window (process),
-  so several windows use a little more memory. Some antivirus products flag UPX-compressed exes; build with `release.cmd noupx` if that matters.
+- The executables in `playterm-<version>-windows-<arch>.zip` are **not compressed (no UPX)**. Packed executables are often flagged or blocked
+  by antivirus products, so no `-upx.zip` packages are made any more. Installations of earlier UPX packages get the uncompressed package through the in-app updater.
 - The C runtime is linked statically (`.cargo/config.toml`), so no VC++ redistributable is needed.
 - DLLs are loaded from System32 only (the `/DEPENDENTLOADFLAG` link option and `SetDefaultDllDirectories` at start): a DLL of the same name
   next to the exe (in Downloads, say) is not used.

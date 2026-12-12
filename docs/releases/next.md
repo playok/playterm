@@ -12,7 +12,7 @@ UNRELEASED — v0.8.5 이후 개발 변경을 여기에 기록합니다. v0.8.5�
 
 ## Compatibility and update notes
 
-- 아직 없습니다.
+- Windows 릴리스에서 UPX 압축 `-upx.zip` 패키지를 더 이상 만들지 않습니다. 백신이 압축 실행 파일을 오탐·차단하는 문제 때문입니다. 이전 UPX 판 사용자는 앱 안 업데이트로 미압축 패키지를 받습니다.
 
 ## Known limitations
 
