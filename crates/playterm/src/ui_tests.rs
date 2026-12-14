@@ -1486,3 +1486,108 @@ fn tc13_drag_and_drop_works_at_full_size() {
     drag(&mut harness, from, to);
     assert_eq!(folder_of(&harness, "웹서버"), "");
 }
+
+// --- #292: the maximize button in the title bar, and resizing the site manager by its edges ---
+
+fn close_window_button(harness: &App) -> egui::Rect {
+    harness.get_by_role_and_label(Role::Window, "사이트 관리").get_by_label("Close window").rect()
+}
+
+/// Drags the manager's bottom-right corner by `by`.
+fn drag_corner(harness: &mut App, by: egui::Vec2) {
+    let corner = manager_rect(harness).max - egui::vec2(2.0, 2.0);
+    drag(harness, corner, corner + by);
+}
+
+/// The width of the site list column: from the window's left edge to the end of its search field.
+fn list_width(harness: &App) -> f32 {
+    site_fields(harness)[0].rect().max.x - manager_rect(harness).min.x
+}
+
+#[test]
+fn tc14_the_maximize_button_is_left_of_the_close_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    for name in ["최대화", "이전 크기로"] {
+        let window = manager_rect(&harness);
+        let (max, close) = (button(&harness, name).rect(), close_window_button(&harness));
+        assert!((max.center().y - close.center().y).abs() < 1.0, "{name}: on the close button's row: {max:?} {close:?}");
+        assert!(max.max.x <= close.min.x && close.min.x - max.max.x < 16.0, "{name}: just left of close: {max:?} {close:?}");
+        assert!(max.min.y < window.min.y + 40.0, "{name}: in the title bar: {max:?} of {window:?}");
+        assert_eq!(harness.query_all_by_role(Role::Button).filter(|n| label(n) == name).count(), 1, "only in the title bar");
+        click(&mut harness, name);
+    }
+    assert!(!harness.state().test_site_manager_maximized());
+}
+
+#[test]
+fn tc15_dragging_the_corner_resizes_the_window_and_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    let (before, list) = (manager_rect(&harness), list_width(&harness));
+    drag_corner(&mut harness, egui::vec2(150.0, 100.0));
+    let after = manager_rect(&harness);
+    assert!((after.width() - before.width() - 150.0).abs() < 4.0, "wider: {before:?} -> {after:?}");
+    assert!((after.height() - before.height() - 100.0).abs() < 4.0, "taller: {before:?} -> {after:?}");
+    assert!((list_width(&harness) - list - 150.0).abs() < 4.0, "the list takes the width");
+    settles(&mut harness, "the resized manager", manager_rect);
+}
+
+#[test]
+fn tc16_the_window_has_a_smallest_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    drag_corner(&mut harness, egui::vec2(-600.0, -400.0));
+    let small = manager_rect(&harness);
+    assert!(small.width() >= 200.0 + 540.0 && small.height() >= 300.0, "{small:?}");
+    assert!(list_width(&harness) >= 200.0, "the list keeps its room: {}", list_width(&harness));
+    settles(&mut harness, "the smallest manager", manager_rect);
+}
+
+#[test]
+fn tc17_restoring_brings_back_the_resized_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    drag_corner(&mut harness, egui::vec2(120.0, 80.0));
+    let resized = manager_rect(&harness).size();
+    click(&mut harness, "최대화");
+    fills(&harness);
+    click(&mut harness, "이전 크기로");
+    assert_eq!(manager_rect(&harness).size(), resized);
+    settles(&mut harness, "the restored manager", manager_rect);
+}
+
+#[test]
+fn tc18_a_maximized_window_cannot_be_resized() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    click(&mut harness, "최대화");
+    let full = manager_rect(&harness);
+    drag_corner(&mut harness, egui::vec2(-200.0, -150.0));
+    assert_eq!(manager_rect(&harness), full);
+    assert!(harness.state().test_site_manager_maximized());
+}
+
+#[test]
+fn tc19_dragging_the_title_moves_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    let before = manager_rect(&harness);
+    let title = egui::pos2(before.min.x + 60.0, button(&harness, "최대화").rect().center().y);
+    drag(&mut harness, title, title + egui::vec2(-80.0, 40.0));
+    let after = manager_rect(&harness);
+    assert!(((after.min - before.min) - egui::vec2(-80.0, 40.0)).length() < 4.0, "moved: {before:?} -> {after:?}");
+    assert_eq!(after.size(), before.size());
+    assert!(!harness.state().test_site_manager_maximized(), "not taken as a click on the button");
+}
+
+#[test]
+fn tc20_switching_to_the_grid_keeps_the_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영"]);
+    let before = manager_rect(&harness);
+    harness.get_by_role_and_label(Role::Window, "사이트 관리").query_all_by_label("그리드").next().expect("the grid toggle").click();
+    harness.run_steps(3);
+    settles(&mut harness, "the manager in the grid view", manager_rect);
+    assert_eq!(manager_rect(&harness).size(), before.size());
+}

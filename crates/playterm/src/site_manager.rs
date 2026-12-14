@@ -18,6 +18,9 @@ const FORM_WIDTH: f32 = 540.0;
 const GRID_LIST_WIDTH: f32 = 460.0;
 const GRID_FORM_WIDTH: f32 = 470.0;
 const BODY_HEIGHT: f32 = 440.0;
+/// The smallest the window may be resized to: room for the list and the form's first rows.
+const MIN_LIST_WIDTH: f32 = 200.0;
+const MIN_BODY_HEIGHT: f32 = 300.0;
 
 /// What is being dragged in the tree.
 #[derive(Clone)]
@@ -339,13 +342,18 @@ impl SiteManager {
         let mut open = true;
         let content = ctx.content_rect();
         let maximized = self.maximized;
+        let (list_width, form_width) = match self.view {
+            SiteView::Tree => (LIST_WIDTH, FORM_WIDTH),
+            SiteView::Grid => (GRID_LIST_WIDTH, GRID_FORM_WIDTH),
+        };
         let mut window = egui::Window::new(t!("common.site_manager"))
             .id(egui::Id::unique("site-manager"))
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
             .pivot(if maximized { egui::Align2::LEFT_TOP } else { egui::Align2::CENTER_CENTER })
-            .default_pos(content.center());
+            .default_pos(content.center())
+            .default_size(egui::vec2(LIST_WIDTH + FORM_WIDTH + 40.0, BODY_HEIGHT + 90.0))
+            .min_size(egui::vec2(MIN_LIST_WIDTH + form_width + 40.0, MIN_BODY_HEIGHT + 90.0));
         if maximized {
             // Follows the main window every frame; the size is the outer one, frame included.
             window = window.fixed_rect(content);
@@ -355,24 +363,29 @@ impl SiteManager {
             if let Some(size) = self.normal_size {
                 window = window.fixed_size(size);
             }
+        } else {
+            window = window.resizable(true);
         }
         let window = window.show(ctx, |ui| {
-            // Give the body a fixed size, or the vertical separator and scroll areas would
-            // stretch to the whole screen.
-            let (list_width, form_width) = match self.view {
-                SiteView::Tree => (LIST_WIDTH, FORM_WIDTH),
-                SiteView::Grid => (GRID_LIST_WIDTH, GRID_FORM_WIDTH),
-            };
-            let spacing = ui.spacing().item_spacing;
-            let mut body = egui::vec2(list_width + form_width + 2.0 * spacing.x + 6.0, BODY_HEIGHT);
-            let mut list_width = list_width;
-            if maximized {
-                // What is left of the window after the separator and the bottom row.
-                let bottom = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Button)) + 2.0 * spacing.y + 12.0;
-                let avail = ui.available_size();
-                list_width += (avail.x - body.x).max(0.0);
-                body = egui::vec2(avail.x.max(body.x), (avail.y - bottom).max(BODY_HEIGHT.min(avail.y)));
-            }
+            // The bottom row first, so the body below can take exactly what is left: a resizable
+            // window grows to fit content that is larger than it.
+            egui::Panel::bottom("site-manager-bottom").frame(egui::Frame::NONE).show_separator_line(false).resizable(false).show(
+                ui,
+                |ui| {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.weak(tr!("site_manager.sites", arg0 = store.profiles().len()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(icon::button(icon::CLOSE, t!("common.close"))).clicked() {
+                                next = Some(Next::Close);
+                            }
+                        });
+                    });
+                },
+            );
+            let body = ui.available_size();
+            // The form keeps its width; the list takes the rest.
+            let list_width = (body.x - form_width - 2.0 * ui.spacing().item_spacing.x - 6.0).max(MIN_LIST_WIDTH.min(list_width));
             ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 ui.set_min_size(body);
                 ui.vertical(|ui| {
@@ -385,22 +398,13 @@ impl SiteManager {
                     self.details(ui, &folders, &mut result, has_secret, body.y);
                 });
             });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.weak(tr!("site_manager.sites", arg0 = store.profiles().len()));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(icon::button(icon::CLOSE, t!("common.close"))).clicked() {
-                        next = Some(Next::Close);
-                    }
-                    let (glyph, name) =
-                        if maximized { (icon::FULLSCREEN_EXIT, t!("menu.restore")) } else { (icon::FULLSCREEN, t!("menu.maximize")) };
-                    if icon::named_icon_button(ui, glyph, name, true).clicked() {
-                        self.maximized = !maximized;
-                        self.recenter = maximized;
-                    }
-                });
-            });
         });
+        if let Some(window) = &window
+            && self.title_maximize_button(ctx, window.response.rect, window.response.layer_id)
+        {
+            self.maximized = !maximized;
+            self.recenter = maximized;
+        }
         if !maximized && !self.recenter {
             self.normal_size = window.as_ref().map(|w| w.response.rect.size()).or(self.normal_size);
         }
@@ -428,6 +432,25 @@ impl SiteManager {
             result = r;
         }
         result
+    }
+
+    /// The maximize / restore button in the title bar, left of egui's close button (a window's
+    /// title bar takes no widgets of its own: drawn over it, on the window's layer). Clicked?
+    fn title_maximize_button(&self, ctx: &egui::Context, window: egui::Rect, layer: egui::LayerId) -> bool {
+        let style = ctx.global_style();
+        let margin = egui::Frame::window(&style).total_margin();
+        // egui sizes the close button to the heading's line height, at the title bar's right end.
+        let side = ctx.fonts_mut(|f| f.row_height(&egui::TextStyle::Heading.resolve(&style)));
+        let close =
+            egui::Rect::from_min_size(egui::pos2(window.max.x - margin.right - side, window.min.y + margin.top), egui::vec2(side, side));
+        let rect = close.translate(egui::vec2(-(side + style.spacing.item_spacing.x), 0.0));
+        let mut ui =
+            egui::Ui::new(ctx.clone(), egui::Id::unique("site-manager-title"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
+        let (glyph, name) =
+            if self.maximized { (icon::FULLSCREEN_EXIT, t!("menu.restore")) } else { (icon::FULLSCREEN, t!("menu.maximize")) };
+        let response = ui.put(rect, Button::new(glyph.rich_text()).frame(false));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, name));
+        response.on_hover_text(name).clicked()
     }
 
     fn tree(&mut self, ui: &mut egui::Ui, store: &ProfileStore, next: &mut Option<Next>, result: &mut SiteManagerResult) {
