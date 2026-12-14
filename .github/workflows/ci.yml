@@ -1,5 +1,5 @@
-# Checks every pull request and every push to master: formatting (rustfmt), clippy and the workspace tests on the
-# release platforms (Windows, macOS), the MSRV workspace build on Linux, and ZMODEM against lrzsz.
+# Checks every pull request and every push to master: formatting (rustfmt), clippy and the workspace tests on
+# Windows, macOS and Linux (x64 and arm64), the MSRV workspace build on Linux, and ZMODEM against lrzsz.
 #
 # The lrzsz interop tests skip when rz/sz are missing; here PLAYTERM_REQUIRE_LRZSZ makes a
 # missing lrzsz a failure, so a green run means they really ran (macOS and Linux; lrzsz has no
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-latest, ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -50,13 +50,23 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install lrzsz
 
+      # lrzsz for the interop tests; ALSA (RDP sound), udev (serial ports) and OpenSSL (RDP TLS) for the build.
+      - name: Packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lrzsz libasound2-dev libudev-dev libssl-dev pkg-config
+          command -v rz sz
+
       - name: Format
         run: cargo fmt --all -- --check
 
       - name: Python harness checks
+        shell: bash
         run: |
-          python scripts/test-release-notes.py
-          python scripts/test-stress-server.py
+          py=python; if [ "$RUNNER_OS" != Windows ]; then py=python3; fi
+          $py scripts/test-release-notes.py
+          $py scripts/test-stress-server.py
 
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -64,7 +74,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then export PLAYTERM_REQUIRE_LRZSZ=1; fi
+          if [ "$RUNNER_OS" != Windows ]; then export PLAYTERM_REQUIRE_LRZSZ=1; fi
           cargo test --locked --workspace
 
   # The network crate (SSH, Telnet, serial, ZMODEM) on Linux, with lrzsz required.
