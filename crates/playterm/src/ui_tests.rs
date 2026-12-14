@@ -1252,3 +1252,237 @@ fn site_manager_toggles_full_size() {
     assert!(!harness.state().test_site_manager_maximized());
     assert_eq!(size(&harness), normal, "back to the old size");
 }
+
+// --- #289: moving sites and folders by drag and drop, and the full-size site manager ---
+
+/// An app with these sites (`(name, folder)`) and folders saved, and the site manager open.
+fn site_manager_with(dir: &Path, sites: &[(&str, &str)], folders: &[&str]) -> App {
+    let mut store = playterm_config::ProfileStore::load(dir.join("sessions.toml")).unwrap();
+    for f in folders {
+        store.create_folder(f).unwrap();
+    }
+    for (name, folder) in sites {
+        store
+            .upsert(playterm_config::SessionProfile {
+                name: (*name).into(),
+                folder: (*folder).into(),
+                host: "example.test".into(),
+                username: "tester".into(),
+                ..playterm_config::SessionProfile::new().unwrap()
+            })
+            .unwrap();
+    }
+    let mut harness = app(dir);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().test_run(&ctx, Command::SiteManager);
+    harness.run_steps(4);
+    assert!(harness.state().test_site_manager_open());
+    harness
+}
+
+fn manager_rect(harness: &App) -> egui::Rect {
+    harness.get_by_role_and_label(Role::Window, "사이트 관리").rect()
+}
+
+/// Where the row of site or folder `name` is in the site manager's tree.
+fn tree_row(harness: &App, name: &str) -> egui::Pos2 {
+    let window = harness.get_by_role_and_label(Role::Window, "사이트 관리");
+    let row = window.query_all_by_label(name).next().unwrap_or_else(|| panic!("no row {name:?} in the site manager"));
+    row.rect().center()
+}
+
+/// Below the last row of the tree: the top level.
+fn below_tree(harness: &App) -> egui::Pos2 {
+    let window = manager_rect(harness);
+    let search = site_fields(harness)[0].rect();
+    egui::pos2(search.center().x, window.max.y - 80.0)
+}
+
+/// Presses at `from`, moves the pointer to `to` in steps (a frame each) and lets go there.
+fn drag(harness: &mut App, from: egui::Pos2, to: egui::Pos2) {
+    harness.hover_at(from);
+    harness.run_steps(2);
+    harness.drag_at(from);
+    harness.run_steps(2);
+    for i in 1..=8 {
+        harness.hover_at(from + (to - from) * (i as f32 / 8.0));
+        harness.run_steps(1);
+    }
+    harness.run_steps(2);
+    harness.drop_at(to);
+    harness.run_steps(4);
+}
+
+fn folder_of(harness: &App, name: &str) -> String {
+    let store = harness.state().test_store();
+    store.profiles().iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no site {name:?}")).folder.clone()
+}
+
+fn folders_of(harness: &App) -> Vec<String> {
+    harness.state().test_store().folders()
+}
+
+#[test]
+fn tc01_dragging_a_site_onto_a_folder_moves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영", "개발"]);
+    let (from, to) = (tree_row(&harness, "웹서버"), tree_row(&harness, "개발"));
+    drag(&mut harness, from, to);
+    assert_eq!(folder_of(&harness, "웹서버"), "개발");
+    assert!(std::fs::read_to_string(dir.path().join("sessions.toml")).unwrap().contains("folder = \"개발\""), "saved to disk");
+}
+
+#[test]
+fn tc02_dragging_a_folder_moves_what_is_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영"), ("DB", "운영/서울")], &["운영", "운영/서울", "보관"]);
+    let (from, to) = (tree_row(&harness, "운영"), tree_row(&harness, "보관"));
+    drag(&mut harness, from, to);
+    assert_eq!(folder_of(&harness, "웹서버"), "보관/운영");
+    assert_eq!(folder_of(&harness, "DB"), "보관/운영/서울");
+    let folders = folders_of(&harness);
+    assert!(folders.contains(&"보관/운영/서울".to_owned()) && !folders.contains(&"운영".to_owned()), "{folders:?}");
+}
+
+#[test]
+fn tc03_dragging_a_site_below_the_tree_moves_it_to_the_top_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영/서울")], &["운영", "운영/서울"]);
+    let (from, to) = (tree_row(&harness, "웹서버"), below_tree(&harness));
+    drag(&mut harness, from, to);
+    assert_eq!(folder_of(&harness, "웹서버"), "");
+}
+
+#[test]
+fn tc04_a_folder_cannot_go_into_its_own_subfolder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("DB", "운영/서울")], &["운영", "운영/서울"]);
+    let before = folders_of(&harness);
+    let (from, to) = (tree_row(&harness, "운영"), tree_row(&harness, "서울"));
+    drag(&mut harness, from, to);
+    assert_eq!(folders_of(&harness), before);
+    assert_eq!(folder_of(&harness, "DB"), "운영/서울");
+}
+
+#[test]
+fn tc05_a_folder_is_not_merged_into_a_same_named_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("A", "운영/웹"), ("B", "개발/웹")], &["운영", "운영/웹", "개발", "개발/웹"]);
+    let before = folders_of(&harness);
+    // The first "웹" row is 개발/웹 (folders are sorted by name: 개발 before 운영).
+    let window = harness.get_by_role_and_label(Role::Window, "사이트 관리");
+    let webs: Vec<egui::Pos2> = window.query_all_by_label("웹").map(|n| n.rect().center()).collect();
+    assert_eq!(webs.len(), 2);
+    let to = tree_row(&harness, "개발");
+    drag(&mut harness, webs[1], to);
+    assert_eq!(folders_of(&harness), before);
+    assert_eq!((folder_of(&harness, "A"), folder_of(&harness, "B")), ("운영/웹".to_owned(), "개발/웹".to_owned()));
+}
+
+#[test]
+fn tc06_dropping_a_site_on_its_own_folder_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영"]);
+    let saved = std::fs::read_to_string(dir.path().join("sessions.toml")).unwrap();
+    let (from, to) = (tree_row(&harness, "웹서버"), tree_row(&harness, "운영"));
+    drag(&mut harness, from, to);
+    assert_eq!(folder_of(&harness, "웹서버"), "운영");
+    assert_eq!(std::fs::read_to_string(dir.path().join("sessions.toml")).unwrap(), saved, "not written again");
+}
+
+#[test]
+fn tc07_a_site_with_unsaved_edits_cannot_be_dragged() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영", "개발"]);
+    let row = tree_row(&harness, "웹서버");
+    click_at(&mut harness, row);
+    let fields = site_fields(&harness);
+    type_into(&harness, &fields[4], "changed.test");
+    harness.run_steps(2);
+    let (from, to) = (tree_row(&harness, "웹서버"), tree_row(&harness, "개발"));
+    drag(&mut harness, from, to);
+    assert_eq!(folder_of(&harness, "웹서버"), "운영", "the site being edited stays");
+    assert!(!has_button(&harness, "저장 안 함"), "no unsaved-changes question");
+    assert_eq!(site_fields(&harness)[4].accesskit_node().value().as_deref(), Some("changed.test"), "the edit is kept");
+}
+
+#[test]
+fn tc08_clicking_a_site_still_selects_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영"), ("DB", "")], &["운영"]);
+    let row = tree_row(&harness, "웹서버");
+    click_at(&mut harness, row);
+    assert_eq!(site_fields(&harness)[1].accesskit_node().value().as_deref(), Some("웹서버"));
+    let row = tree_row(&harness, "DB");
+    click_at(&mut harness, row);
+    assert_eq!(site_fields(&harness)[1].accesskit_node().value().as_deref(), Some("DB"));
+}
+
+/// The manager fills the content area (within its frame's margin).
+fn fills(harness: &App) {
+    let (rect, content) = (manager_rect(harness), harness.ctx.content_rect());
+    assert!(content.expand(1.0).contains_rect(rect), "{rect:?} fits {content:?}");
+    assert!(rect.width() > content.width() - 40.0 && rect.height() > content.height() - 40.0, "{rect:?} fills {content:?}");
+}
+
+#[test]
+fn tc09_full_size_follows_the_main_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    click(&mut harness, "최대화");
+    fills(&harness);
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    harness.run_steps(4);
+    fills(&harness);
+    harness.set_size(egui::vec2(1100.0, 720.0));
+    harness.run_steps(4);
+    fills(&harness);
+}
+
+#[test]
+fn tc10_restoring_brings_back_the_size_in_the_middle() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    let normal = manager_rect(&harness);
+    click(&mut harness, "최대화");
+    assert!(harness.state().test_site_manager_maximized());
+    click(&mut harness, "이전 크기로");
+    assert!(!harness.state().test_site_manager_maximized());
+    let rect = manager_rect(&harness);
+    assert_eq!(rect.size(), normal.size());
+    let center = harness.ctx.content_rect().center();
+    assert!((rect.center() - center).length() < 2.0, "{rect:?} centered on {center:?}");
+}
+
+#[test]
+fn tc11_grid_view_fills_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영"]);
+    harness.get_by_role_and_label(Role::Window, "사이트 관리").query_all_by_label("그리드").next().expect("the grid toggle").click();
+    harness.run_steps(3);
+    click(&mut harness, "최대화");
+    fills(&harness);
+}
+
+#[test]
+fn tc12_escape_closes_the_full_size_manager() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "")], &[]);
+    click(&mut harness, "최대화");
+    press(&mut harness, egui::Key::Escape);
+    press(&mut harness, egui::Key::Escape);
+    assert!(!harness.state().test_site_manager_open());
+}
+
+#[test]
+fn tc13_drag_and_drop_works_at_full_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영", "개발"]);
+    click(&mut harness, "최대화");
+    let (from, to) = (tree_row(&harness, "웹서버"), tree_row(&harness, "개발"));
+    drag(&mut harness, from, to);
+    assert_eq!(folder_of(&harness, "웹서버"), "개발");
+    let (from, to) = (tree_row(&harness, "웹서버"), below_tree(&harness));
+    drag(&mut harness, from, to);
+    assert_eq!(folder_of(&harness, "웹서버"), "");
+}
