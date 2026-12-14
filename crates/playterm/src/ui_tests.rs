@@ -1230,3 +1230,25 @@ fn dropping_files_onto_ssh_terminal_offers_sftp_open_and_upload() {
     run_until(&mut harness, "the uploaded file in remote folder", |_| root.join("note.txt").exists());
     assert_eq!(std::fs::read(root.join("note.txt")).unwrap(), b"dropped over ssh");
 }
+
+#[test]
+fn site_manager_toggles_full_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = app(dir.path());
+    click(&mut harness, "새 사이트");
+    assert!(harness.state().test_site_manager_open());
+    let size = |h: &App| h.get_by_role_and_label(Role::Window, "사이트 관리").rect().size();
+    let content = harness.ctx.content_rect();
+    let normal = size(&harness);
+    assert!(normal.x < content.width() && normal.y < content.height());
+
+    click(&mut harness, "최대화");
+    assert!(harness.state().test_site_manager_maximized());
+    let full = size(&harness);
+    assert!(full.x <= content.width() + 1.0 && full.y <= content.height() + 1.0, "{full:?} fits {content:?}");
+    assert!(full.x > content.width() - 40.0 && full.y > content.height() - 40.0, "{full:?} fills {content:?}");
+
+    click(&mut harness, "이전 크기로");
+    assert!(!harness.state().test_site_manager_maximized());
+    assert_eq!(size(&harness), normal, "back to the old size");
+}

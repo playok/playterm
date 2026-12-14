@@ -19,6 +19,74 @@ const GRID_LIST_WIDTH: f32 = 460.0;
 const GRID_FORM_WIDTH: f32 = 470.0;
 const BODY_HEIGHT: f32 = 440.0;
 
+/// What is being dragged in the tree.
+#[derive(Clone)]
+enum DragItem {
+    Site { id: String, name: String, folder: String },
+    Folder(String),
+}
+
+impl DragItem {
+    fn name(&self) -> &str {
+        match self {
+            DragItem::Site { name, .. } => name,
+            DragItem::Folder(path) => folder_name(path),
+        }
+    }
+}
+
+/// The change dropping `item` on the folder `target` ("" is the top level) makes, if it may be dropped there.
+fn drop_result(item: &DragItem, target: &str, folders: &[String]) -> Option<SiteManagerResult> {
+    match item {
+        DragItem::Site { id, folder, .. } => {
+            (folder != target).then(|| SiteManagerResult::MoveSite { id: id.clone(), folder: target.to_owned() })
+        }
+        DragItem::Folder(from) => {
+            let inside = target == from || target.strip_prefix(from.as_str()).is_some_and(|rest| rest.starts_with('/'));
+            if inside || parent_folder(from) == target {
+                return None;
+            }
+            let to = normalize_folder(&format!("{target}/{}", folder_name(from)));
+            (!folders.contains(&to)).then(|| SiteManagerResult::RenameFolder { from: from.clone(), to })
+        }
+    }
+}
+
+/// Makes `response` a place to drop a dragged site or folder into the folder `target`.
+fn drop_zone(ui: &egui::Ui, response: &egui::Response, folders: &[String], target: &str, result: &mut SiteManagerResult) {
+    let Some(item) = response.dnd_hover_payload::<DragItem>() else {
+        return;
+    };
+    let Some(change) = drop_result(&item, target, folders) else {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+        return;
+    };
+    let selection = ui.visuals().selection;
+    ui.painter().rect(response.rect, 3.0, selection.bg_fill.gamma_multiply(0.4), selection.stroke, egui::StrokeKind::Inside);
+    if response.dnd_release_payload::<DragItem>().is_some() {
+        *result = change;
+    }
+}
+
+/// The name of the dragged item next to the pointer.
+fn drag_ghost(ctx: &egui::Context) {
+    let Some(item) = egui::DragAndDrop::payload::<DragItem>(ctx) else {
+        return;
+    };
+    if let Some(pos) = ctx.pointer_interact_pos() {
+        egui::Area::new(egui::Id::unique("site-drag-ghost"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .fixed_pos(pos + egui::vec2(12.0, 12.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(item.name()));
+            });
+    }
+    if ctx.output(|o| o.cursor_icon) != egui::CursorIcon::NotAllowed {
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+}
+
 pub enum SiteManagerResult {
     Open,
     Close,
@@ -147,6 +215,12 @@ pub struct SiteManager {
     pending: Option<Next>,
     /// Names of the saved macros, for "macro after connecting" (set by the app).
     pub macros: Vec<String>,
+    /// Filling the main window's content area (this session only, not saved).
+    maximized: bool,
+    /// Just restored: put the window back to the centre once, it remembers where it was.
+    recenter: bool,
+    /// The window's outer size last time it was not maximized, to restore it exactly.
+    normal_size: Option<egui::Vec2>,
 }
 
 /// Whether the vault (probably) holds a password for a site.
@@ -196,6 +270,11 @@ impl SiteManager {
             Some(Selection::Site(id)) => store.and_then(|s| s.get(id)).map(|p| ProfileForm::new(p.clone(), has_secret(p))),
         };
         self.selected = if self.form.is_some() { selection } else { None };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_maximized(&self) -> bool {
+        self.maximized
     }
 
     fn is_dirty(&self) -> bool {
@@ -258,43 +337,73 @@ impl SiteManager {
         let mut result = SiteManagerResult::Open;
         let folders = store.folders();
         let mut open = true;
-        let window = egui::Window::new(t!("common.site_manager"))
+        let content = ctx.content_rect();
+        let maximized = self.maximized;
+        let mut window = egui::Window::new(t!("common.site_manager"))
             .id(egui::Id::unique("site-manager"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
-            .show(ctx, |ui| {
-                // Give the body a fixed size, or the vertical separator and scroll areas would
-                // stretch to the whole screen.
-                let (list_width, form_width) = match self.view {
-                    SiteView::Tree => (LIST_WIDTH, FORM_WIDTH),
-                    SiteView::Grid => (GRID_LIST_WIDTH, GRID_FORM_WIDTH),
-                };
-                let body = egui::vec2(list_width + form_width + 2.0 * ui.spacing().item_spacing.x + 6.0, BODY_HEIGHT);
-                ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                    ui.set_min_size(body);
-                    ui.vertical(|ui| {
-                        ui.set_width(list_width);
-                        self.tree(ui, store, &mut next, &mut result);
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        ui.set_width(form_width);
-                        self.details(ui, &folders, &mut result, has_secret);
-                    });
+            .pivot(if maximized { egui::Align2::LEFT_TOP } else { egui::Align2::CENTER_CENTER })
+            .default_pos(content.center());
+        if maximized {
+            // Follows the main window every frame; the size is the outer one, frame included.
+            window = window.fixed_rect(content);
+        } else if std::mem::take(&mut self.recenter) {
+            window = window.current_pos(content.center());
+            // The window keeps the size it had maximized, unless told.
+            if let Some(size) = self.normal_size {
+                window = window.fixed_size(size);
+            }
+        }
+        let window = window.show(ctx, |ui| {
+            // Give the body a fixed size, or the vertical separator and scroll areas would
+            // stretch to the whole screen.
+            let (list_width, form_width) = match self.view {
+                SiteView::Tree => (LIST_WIDTH, FORM_WIDTH),
+                SiteView::Grid => (GRID_LIST_WIDTH, GRID_FORM_WIDTH),
+            };
+            let spacing = ui.spacing().item_spacing;
+            let mut body = egui::vec2(list_width + form_width + 2.0 * spacing.x + 6.0, BODY_HEIGHT);
+            let mut list_width = list_width;
+            if maximized {
+                // What is left of the window after the separator and the bottom row.
+                let bottom = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Button)) + 2.0 * spacing.y + 12.0;
+                let avail = ui.available_size();
+                list_width += (avail.x - body.x).max(0.0);
+                body = egui::vec2(avail.x.max(body.x), (avail.y - bottom).max(BODY_HEIGHT.min(avail.y)));
+            }
+            ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                ui.set_min_size(body);
+                ui.vertical(|ui| {
+                    ui.set_width(list_width);
+                    self.tree(ui, store, &mut next, &mut result);
                 });
                 ui.separator();
-                ui.horizontal(|ui| {
-                    ui.weak(tr!("site_manager.sites", arg0 = store.profiles().len()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(icon::button(icon::CLOSE, t!("common.close"))).clicked() {
-                            next = Some(Next::Close);
-                        }
-                    });
+                ui.vertical(|ui| {
+                    ui.set_width(form_width);
+                    self.details(ui, &folders, &mut result, has_secret, body.y);
                 });
             });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.weak(tr!("site_manager.sites", arg0 = store.profiles().len()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(icon::button(icon::CLOSE, t!("common.close"))).clicked() {
+                        next = Some(Next::Close);
+                    }
+                    let (glyph, name) =
+                        if maximized { (icon::FULLSCREEN_EXIT, t!("menu.restore")) } else { (icon::FULLSCREEN, t!("menu.maximize")) };
+                    if icon::named_icon_button(ui, glyph, name, true).clicked() {
+                        self.maximized = !maximized;
+                        self.recenter = maximized;
+                    }
+                });
+            });
+        });
+        if !maximized && !self.recenter {
+            self.normal_size = window.as_ref().map(|w| w.response.rect.size()).or(self.normal_size);
+        }
         if !open {
             next = Some(Next::Close);
         }
@@ -370,6 +479,7 @@ impl SiteManager {
             }
             // The empty space below: new site or folder at the top level.
             let rest = ui.allocate_response(ui.available_size().max(egui::vec2(0.0, 24.0)), egui::Sense::click());
+            drop_zone(ui, &rest, &folders, "", result);
             rest.context_menu(|ui| {
                 if ui.button(t!("common.new_site")).clicked() {
                     *next = Some(Next::Select(Some(Selection::New(String::new()))));
@@ -381,6 +491,7 @@ impl SiteManager {
                 }
             });
         });
+        drag_ghost(ui.ctx());
     }
 
     /// The folders inside `folder` (as tree rows with their menus), then its sites.
@@ -394,6 +505,9 @@ impl SiteManager {
     ) {
         for sub in &folder.folders {
             let response = site_tree::folder(ui, sub, "site-manager-folder", |ui| self.folder_items(ui, sub, folders, next, result));
+            let response = response.interact(egui::Sense::click_and_drag());
+            response.dnd_set_drag_payload(DragItem::Folder(sub.path.clone()));
+            drop_zone(ui, &response, folders, &sub.path, result);
             if response.clicked() {
                 self.focus_folder = Some(sub.path.clone());
             }
@@ -430,6 +544,11 @@ impl SiteManager {
                     .inner
                 })
                 .inner;
+            let response = response.interact(egui::Sense::click_and_drag());
+            // The site being edited must be saved before it can be moved.
+            if !selected || (!self.is_dirty() && self.unsaved.is_none()) {
+                response.dnd_set_drag_payload(DragItem::Site { id: p.id.clone(), name: p.display_name(), folder: p.folder.clone() });
+            }
             self.site_response(response, p, selected, folders, next, result);
         }
     }
@@ -607,7 +726,15 @@ impl SiteManager {
         }
     }
 
-    fn details(&mut self, ui: &mut egui::Ui, folders: &[String], result: &mut SiteManagerResult, has_secret: SecretCheck<'_>) {
+    /// The site form; `body_height` is the height of the body it sits in.
+    fn details(
+        &mut self,
+        ui: &mut egui::Ui,
+        folders: &[String],
+        result: &mut SiteManagerResult,
+        has_secret: SecretCheck<'_>,
+        body_height: f32,
+    ) {
         let is_new = matches!(self.selected, Some(Selection::New(_)));
         let site = self.selected_site().map(str::to_owned);
         let Some(form) = &mut self.form else {
@@ -630,7 +757,7 @@ impl SiteManager {
         ui.separator();
 
         let mut submit = false;
-        egui::ScrollArea::vertical().id_salt("site-form").max_height(BODY_HEIGHT - 70.0).auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("site-form").max_height(body_height - 70.0).auto_shrink([false, false]).show(ui, |ui| {
             submit = form.ui(ui, &FormOptions { meta: true, save_password: true, folders, macros: &self.macros });
         });
         ui.separator();
@@ -714,5 +841,64 @@ impl SiteManager {
                 Some(saved)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folders() -> Vec<String> {
+        ["", "운영", "운영/웹", "운영/웹/서울", "개발", "개발/웹"].map(String::from).to_vec()
+    }
+
+    fn site(folder: &str) -> DragItem {
+        DragItem::Site { id: "a".into(), name: "서버".into(), folder: folder.into() }
+    }
+
+    fn folder(path: &str) -> DragItem {
+        DragItem::Folder(path.into())
+    }
+
+    fn moved(item: &DragItem, target: &str) -> Option<String> {
+        match drop_result(item, target, &folders())? {
+            SiteManagerResult::MoveSite { id, folder } => Some(format!("{id}>{folder}")),
+            SiteManagerResult::RenameFolder { from, to } => Some(format!("{from}>{to}")),
+            _ => panic!("unexpected result"),
+        }
+    }
+
+    #[test]
+    fn site_moves_to_another_folder_or_top_level() {
+        assert_eq!(moved(&site(""), "운영/웹").as_deref(), Some("a>운영/웹"));
+        assert_eq!(moved(&site("운영/웹"), "").as_deref(), Some("a>"));
+        assert_eq!(moved(&site("운영"), "개발").as_deref(), Some("a>개발"));
+        assert_eq!(moved(&site("운영/웹"), "운영/웹"), None);
+        assert_eq!(moved(&site(""), ""), None);
+    }
+
+    #[test]
+    fn folder_moves_under_another_folder_or_to_top_level() {
+        assert_eq!(moved(&folder("운영/웹/서울"), "개발").as_deref(), Some("운영/웹/서울>개발/서울"));
+        assert_eq!(moved(&folder("운영/웹/서울"), "").as_deref(), Some("운영/웹/서울>서울"));
+        assert_eq!(moved(&folder("개발"), "운영/웹").as_deref(), Some("개발>운영/웹/개발"));
+    }
+
+    #[test]
+    fn folder_cannot_go_where_it_is_or_inside_itself() {
+        assert_eq!(moved(&folder("운영/웹"), "운영"), None);
+        assert_eq!(moved(&folder("운영"), ""), None);
+        assert_eq!(moved(&folder("운영"), "운영"), None);
+        assert_eq!(moved(&folder("운영"), "운영/웹/서울"), None);
+    }
+
+    #[test]
+    fn folder_cannot_go_where_the_name_exists() {
+        // "개발/웹" already exists, so "운영/웹" cannot move into "개발".
+        assert_eq!(moved(&folder("운영/웹"), "개발"), None);
+        // A prefix of the name is not "inside": "운영2" may go into "운영".
+        let folders = vec![String::new(), "운영".into(), "운영2".into()];
+        assert!(drop_result(&folder("운영2"), "운영", &folders).is_some());
+        assert!(drop_result(&folder("운영"), "운영2", &folders).is_some());
     }
 }

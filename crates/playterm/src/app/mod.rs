@@ -452,6 +452,9 @@ impl PlaytermApp {
     pub(crate) fn test_site_manager_open(&self) -> bool {
         self.site_manager.is_some()
     }
+    pub(crate) fn test_site_manager_maximized(&self) -> bool {
+        self.site_manager.as_ref().is_some_and(|m| m.is_maximized())
+    }
     pub(crate) fn test_modal_open(&self) -> bool {
         self.modal.is_some()
     }
