@@ -100,6 +100,39 @@ pub fn folder<R>(ui: &mut egui::Ui, folder: &Folder, salt: &str, add_body: impl 
     response
 }
 
+/// A folder row of the site manager: like [`folder`], but a click on the name selects the folder
+/// (shown highlighted) instead of opening or closing it, which its arrow or a double click does.
+/// With `open` it is opened first.
+pub fn selectable_folder<R>(
+    ui: &mut egui::Ui,
+    folder: &Folder,
+    salt: &str,
+    selected: bool,
+    open: bool,
+    add_body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::Response {
+    let id = ui.make_persistent_id((salt, &folder.path));
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    if open {
+        state.set_open(true);
+    }
+    let (_, header, _) = state
+        .show_header(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            file_icons::icon(ui, FileKind::Folder, false);
+            ui.selectable_label(selected, RichText::new(folder.name()).strong())
+        })
+        .body(add_body);
+    let response = header.inner;
+    if response.double_clicked()
+        && let Some(mut state) = CollapsingState::load(ui.ctx(), id)
+    {
+        state.toggle(ui);
+        state.store(ui.ctx());
+    }
+    response
+}
+
 /// Width of the tab-color bar before a site.
 pub const COLOR_BAR: f32 = 4.0;
 

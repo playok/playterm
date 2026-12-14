@@ -1591,3 +1591,202 @@ fn tc20_switching_to_the_grid_keeps_the_size() {
     settles(&mut harness, "the manager in the grid view", manager_rect);
     assert_eq!(manager_rect(&harness).size(), before.size());
 }
+
+// --- #293: adding a site to a folder ---
+
+/// The site manager's own button `text` (the start screen has some of the same name).
+fn manager_button(harness: &mut App, text: &str) {
+    harness.get_by_role_and_label(Role::Window, "사이트 관리").query_all_by_role(Role::Button).find(|n| label(n) == text).unwrap().click();
+    harness.run_steps(4);
+}
+
+/// The site list's row `name`, if it is drawn in the list column (not the form's title) and
+/// visible in it (not scrolled away or in a closed folder).
+fn list_row(harness: &App, name: &str) -> Option<egui::Rect> {
+    let search = site_fields(harness)[0].rect();
+    let window = manager_rect(harness);
+    let rows: Vec<egui::Rect> =
+        harness.get_by_role_and_label(Role::Window, "사이트 관리").query_all_by_label(name).map(|n| n.rect()).collect();
+    rows.into_iter().find(|r| r.min.x < search.max.x && r.min.y > search.max.y && r.max.y < window.max.y - 30.0)
+}
+
+/// A double click at `pos`. The harness presses and releases in frames of 0.25 s, so two clicks
+/// are 0.5 s apart: longer than egui's double-click delay, which is lengthened for it.
+fn double_click_at(harness: &mut App, pos: egui::Pos2) {
+    harness.ctx.options_mut(|o| o.input_options.max_double_click_delay = 1.0);
+    harness.hover_at(pos);
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.step();
+    }
+    harness.ctx.options_mut(|o| o.input_options.max_double_click_delay = 0.3);
+    harness.run_steps(20);
+}
+
+fn highlighted(harness: &App, name: &str) -> bool {
+    let window = harness.get_by_role_and_label(Role::Window, "사이트 관리");
+    window.query_all_by_label(name).any(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+}
+
+fn new_site_folder(harness: &App) -> String {
+    site_fields(harness)[2].accesskit_node().value().unwrap_or_default()
+}
+
+/// Fills in the new site's name, host and user, and saves it.
+fn save_new_site(harness: &mut App, name: &str) {
+    let fields = site_fields(harness);
+    type_into(harness, &fields[1], name);
+    type_into(harness, &fields[4], "10.0.0.9");
+    type_into(harness, &fields[6], "ops");
+    harness.run_steps(2);
+    click(harness, "저장");
+}
+
+#[test]
+fn tc21_clicking_a_folder_selects_it_without_closing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영"]);
+    let row = tree_row(&harness, "운영");
+    click_at(&mut harness, row);
+    assert!(highlighted(&harness, "운영"), "the folder shows selected");
+    assert!(list_row(&harness, "웹서버").is_some(), "and stays open");
+    // A double click opens or closes it.
+    let row = tree_row(&harness, "운영");
+    double_click_at(&mut harness, row);
+    assert!(list_row(&harness, "웹서버").is_none(), "closed by a double click");
+    double_click_at(&mut harness, row);
+    assert!(list_row(&harness, "웹서버").is_some(), "opened again");
+}
+
+#[test]
+fn tc22_a_new_site_goes_in_the_folder_of_the_site_selected_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영"), ("빌드", "개발")], &["운영", "개발"]);
+    let row = tree_row(&harness, "운영");
+    click_at(&mut harness, row);
+    let row = tree_row(&harness, "빌드");
+    click_at(&mut harness, row);
+    assert!(!highlighted(&harness, "운영") && highlighted(&harness, "빌드"), "only what was selected last is highlighted");
+    manager_button(&mut harness, "새 사이트");
+    assert_eq!(new_site_folder(&harness), "개발");
+}
+
+#[test]
+fn tc23_a_new_site_goes_in_the_folder_selected_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영"), ("빌드", "개발")], &["운영", "개발"]);
+    let row = tree_row(&harness, "빌드");
+    click_at(&mut harness, row);
+    let row = tree_row(&harness, "운영");
+    click_at(&mut harness, row);
+    assert!(highlighted(&harness, "운영") && !highlighted(&harness, "빌드"));
+    manager_button(&mut harness, "새 사이트");
+    assert_eq!(new_site_folder(&harness), "운영");
+}
+
+#[test]
+fn tc24_the_new_site_row_is_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영"), ("빌드", "개발")], &["운영", "개발"]);
+    let row = tree_row(&harness, "운영");
+    click_at(&mut harness, row);
+    manager_button(&mut harness, "새 사이트");
+    let new_row = list_row(&harness, "새 사이트").expect("the new site's row in the list");
+    let (folder, site) = (tree_row(&harness, "운영"), list_row(&harness, "웹서버").unwrap());
+    assert!(new_row.center().y > folder.y && new_row.center().y < site.center().y, "under 운영, before its sites: {new_row:?}");
+    let folder_name = harness.get_by_role_and_label(Role::Window, "사이트 관리").query_all_by_label("운영").next().unwrap().rect();
+    assert!((new_row.min.x - folder_name.min.x).abs() < 4.0 && new_row.min.x < site.min.x, "indented as the folder's sites: {new_row:?}");
+    // Typing another folder into the form moves the row there.
+    let fields = site_fields(&harness);
+    type_into(&harness, &fields[2], "개발");
+    harness.run_steps(3);
+    let new_row = list_row(&harness, "새 사이트").unwrap();
+    assert!(new_row.center().y > tree_row(&harness, "개발").y && new_row.center().y < list_row(&harness, "빌드").unwrap().center().y);
+}
+
+#[test]
+fn tc25_a_closed_folder_opens_for_its_new_site_and_shows_it_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영"]);
+    let row = tree_row(&harness, "운영");
+    double_click_at(&mut harness, row);
+    assert!(list_row(&harness, "웹서버").is_none(), "closed");
+    manager_button(&mut harness, "새 사이트");
+    harness.run_steps(20);
+    assert_eq!(new_site_folder(&harness), "운영");
+    assert!(list_row(&harness, "새 사이트").is_some() && list_row(&harness, "웹서버").is_some(), "opened for the new site");
+    save_new_site(&mut harness, "신규서버");
+    harness.run_steps(20);
+    assert_eq!(folder_of(&harness, "신규서버"), "운영");
+    assert!(list_row(&harness, "신규서버").is_some(), "the saved site is in the list");
+    assert!(highlighted(&harness, "신규서버"), "and selected");
+}
+
+#[test]
+fn tc26_the_saved_site_is_scrolled_into_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let names: Vec<String> = (0..60).map(|i| format!("서버{i:02}")).collect();
+    let mut sites: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "가")).collect();
+    sites.push(("마지막", "하"));
+    let mut harness = site_manager_with(dir.path(), &sites, &["가", "하"]);
+    // The context menu of the last folder, scrolled down to.
+    harness.get_by_role_and_label(Role::Window, "사이트 관리").get_by_label("하").scroll_to_me();
+    harness.run_steps(4);
+    let row = tree_row(&harness, "하");
+    click_at(&mut harness, row);
+    // Scroll back up, then add a site to 하 from the toolbar.
+    harness.get_by_role_and_label(Role::Window, "사이트 관리").get_by_label("서버00").scroll_to_me();
+    harness.run_steps(4);
+    assert!(list_row(&harness, "마지막").is_none(), "scrolled away");
+    manager_button(&mut harness, "새 사이트");
+    harness.run_steps(20);
+    assert!(list_row(&harness, "새 사이트").is_some(), "scrolled to the new site's row");
+    save_new_site(&mut harness, "추가서버");
+    harness.run_steps(20);
+    assert!(list_row(&harness, "추가서버").is_some(), "scrolled to the saved site");
+}
+
+#[test]
+fn tc27_the_new_site_button_says_where_it_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영")], &["운영"]);
+    let tooltip = |harness: &mut App, text: &str| {
+        let button = harness
+            .get_by_role_and_label(Role::Window, "사이트 관리")
+            .query_all_by_role(Role::Button)
+            .find(|n| label(n) == "새 사이트")
+            .unwrap()
+            .rect();
+        harness.hover_at(button.center());
+        harness.run_steps(10);
+        let shown = has_label_text(harness, text);
+        harness.remove_cursor();
+        harness.run_steps(3);
+        shown
+    };
+    assert!(tooltip(&mut harness, "최상위에 새 사이트"));
+    let row = tree_row(&harness, "운영");
+    click_at(&mut harness, row);
+    assert!(tooltip(&mut harness, "운영에 새 사이트"));
+}
+
+#[test]
+fn tc28_the_grid_ignores_a_folder_selected_in_the_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("웹서버", "운영"), ("빌드", "개발")], &["운영", "개발"]);
+    let row = tree_row(&harness, "운영");
+    click_at(&mut harness, row);
+    harness.get_by_role_and_label(Role::Window, "사이트 관리").query_all_by_label("그리드").next().unwrap().click();
+    harness.run_steps(3);
+    manager_button(&mut harness, "새 사이트");
+    assert_eq!(new_site_folder(&harness), "", "no site selected: the top level");
+    assert!(list_row(&harness, "새 사이트").is_some(), "the new site's row at the top of the grid");
+}

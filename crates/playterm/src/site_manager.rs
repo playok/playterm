@@ -194,6 +194,27 @@ enum Selection {
     New(String),
 }
 
+/// What the tree brings into view.
+#[derive(Clone, PartialEq)]
+enum Reveal {
+    /// The unsaved new site, in the folder its form has.
+    New,
+    Site(String),
+}
+
+/// Frames to keep trying to bring a site into view.
+const REVEAL_FRAMES: u8 = 30;
+
+/// Whether `path` is the folder `folder` or inside it.
+fn in_folder(path: &str, folder: &str) -> bool {
+    path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether the tree shows the folder `path` ("" is the top level).
+fn shows_folder(folder: &site_tree::Folder, path: &str) -> bool {
+    folder.path == path || folder.folders.iter().any(|f| in_folder(path, &f.path) && shows_folder(f, path))
+}
+
 /// Where to go once unsaved changes were saved or discarded.
 #[derive(Clone)]
 enum Next {
@@ -210,8 +231,12 @@ pub struct SiteManager {
     unsaved: Option<Next>,
     /// Tree or grid (kept in the settings by the app).
     pub view: SiteView,
-    /// The folder last clicked: where a new site or folder goes.
+    /// The folder selected in the tree, when it was selected after the site: where a new site or
+    /// folder goes (else the selected site's folder).
     focus_folder: Option<String>,
+    /// A site to bring into view once (its folders opened, scrolled to), and for how many more
+    /// frames to try: an opening folder draws its rows only after a frame or two.
+    reveal: Option<(Reveal, u8)>,
     folder_prompt: Option<FolderPrompt>,
     /// Asked for while open (the sidebar, a menu): gone to on the next frame, after asking about
     /// unsaved changes.
@@ -230,8 +255,15 @@ pub struct SiteManager {
 pub type SecretCheck<'a> = &'a dyn Fn(&SessionProfile) -> bool;
 
 impl SiteManager {
-    /// Selects a saved site, discarding any unsaved edits.
+    /// Selects a saved site (just saved, duplicated, or asked for), discarding any unsaved
+    /// edits, and brings it into view.
     pub fn select(&mut self, profile: &SessionProfile, has_secret: bool) {
+        self.load(profile, has_secret);
+        self.focus_folder = None;
+        self.reveal = Some((Reveal::Site(profile.id.clone()), REVEAL_FRAMES));
+    }
+
+    fn load(&mut self, profile: &SessionProfile, has_secret: bool) {
         self.selected = Some(Selection::Site(profile.id.clone()));
         self.form = Some(ProfileForm::new(profile.clone(), has_secret));
         self.unsaved = None;
@@ -244,7 +276,7 @@ impl SiteManager {
             && let Some(id) = self.selected_site().map(str::to_owned)
             && let Some(p) = store.get(&id)
         {
-            self.select(p, has_secret(p));
+            self.load(p, has_secret(p));
         }
     }
 
@@ -273,6 +305,13 @@ impl SiteManager {
             Some(Selection::Site(id)) => store.and_then(|s| s.get(id)).map(|p| ProfileForm::new(p.clone(), has_secret(p))),
         };
         self.selected = if self.form.is_some() { selection } else { None };
+        // What is selected now decides where a new site goes, not a folder clicked before.
+        if self.selected.is_some() {
+            self.focus_folder = None;
+        }
+        if matches!(self.selected, Some(Selection::New(_))) {
+            self.reveal = Some((Reveal::New, REVEAL_FRAMES));
+        }
     }
 
     #[cfg(test)]
@@ -458,8 +497,14 @@ impl SiteManager {
         let dirty = self.is_dirty();
         // One line (#157): duplicate and delete as icons, named in their tooltips.
         ui.horizontal(|ui| {
-            if ui.add(icon::button(icon::NEW_SITE, t!("common.new_site"))).clicked() {
-                *next = Some(Next::Select(Some(Selection::New(self.target_folder()))));
+            let target = self.target_folder();
+            let where_to = if target.is_empty() {
+                t!("site_manager.new_site_at_top_level").to_owned()
+            } else {
+                tr!("site_manager.new_site_in", folder = target)
+            };
+            if ui.add(icon::button(icon::NEW_SITE, t!("common.new_site"))).on_hover_text(where_to).clicked() {
+                *next = Some(Next::Select(Some(Selection::New(target))));
             }
             if ui.add(icon::button(icon::NEW_FOLDER, t!("common.new_folder"))).clicked() {
                 self.folder_prompt = Some(FolderPrompt::new_in(self.target_folder()));
@@ -488,16 +533,31 @@ impl SiteManager {
         ui.add_space(2.0);
 
         let folders = store.folders();
+        // The folder of the site to bring into view: its folders are opened.
+        let reveal = match &self.reveal {
+            Some((Reveal::New, _)) => Some(normalize_folder(&self.current_folder())),
+            Some((Reveal::Site(id), _)) => store.get(id).map(|p| p.folder.clone()),
+            None => None,
+        };
         egui::ScrollArea::both().id_salt("site-tree").auto_shrink([false, false]).show(ui, |ui| {
-            if matches!(self.selected, Some(Selection::New(_))) {
-                let _ = ui.selectable_label(true, RichText::new(t!("common.new_site")).italics());
+            let tree = site_tree::build(store, &self.filter);
+            // The unsaved new site is shown in its folder; at the top where that is not shown.
+            let new_in = match self.selected {
+                Some(Selection::New(_)) => Some(normalize_folder(&self.current_folder())),
+                _ => None,
+            };
+            let new_in_tree = self.view == SiteView::Tree && new_in.as_deref().is_some_and(|f| shows_folder(&tree, f));
+            if new_in.is_some() && !new_in_tree {
+                self.new_site_row(ui, false);
             }
             if store.profiles().is_empty() && folders.len() <= 1 {
                 ui.weak(t!("site_manager.no_saved_sites_add_one_with_new_site"));
             }
-            let tree = site_tree::build(store, &self.filter);
             match self.view {
-                SiteView::Tree => self.folder_items(ui, &tree, &folders, next, result),
+                SiteView::Tree => {
+                    let new_in = new_in.filter(|_| new_in_tree);
+                    self.folder_items(ui, &tree, &folders, reveal.as_deref(), new_in.as_deref(), next, result);
+                }
                 SiteView::Grid => self.grid(ui, &tree, &folders, next, result),
             }
             // The empty space below: new site or folder at the top level.
@@ -515,19 +575,47 @@ impl SiteManager {
             });
         });
         drag_ghost(ui.ctx());
+        // Given up on (filtered out, say), or done.
+        self.reveal = self.reveal.take().and_then(|(r, frames)| (frames > 0).then(|| (r, frames - 1)));
     }
 
-    /// The folders inside `folder` (as tree rows with their menus), then its sites.
+    /// The unsaved new site's row (`lead`: room as before a site in the tree); scrolled to when
+    /// it is to be brought into view.
+    fn new_site_row(&mut self, ui: &mut egui::Ui, lead: bool) {
+        let response = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if lead {
+                    site_tree::row_lead(ui, None);
+                }
+                ui.selectable_label(true, RichText::new(t!("common.new_site")).italics())
+            })
+            .inner;
+        if matches!(self.reveal, Some((Reveal::New, _))) {
+            response.scroll_to_me(Some(egui::Align::Center));
+            self.reveal = None;
+        }
+    }
+
+    /// The folders inside `folder` (as tree rows with their menus), then its sites. The folders
+    /// of `reveal` are opened; the unsaved new site is shown in `new_in`.
+    #[expect(clippy::too_many_arguments)]
     fn folder_items(
         &mut self,
         ui: &mut egui::Ui,
         folder: &site_tree::Folder,
         folders: &[String],
+        reveal: Option<&str>,
+        new_in: Option<&str>,
         next: &mut Option<Next>,
         result: &mut SiteManagerResult,
     ) {
         for sub in &folder.folders {
-            let response = site_tree::folder(ui, sub, "site-manager-folder", |ui| self.folder_items(ui, sub, folders, next, result));
+            let selected = self.focus_folder.as_deref() == Some(sub.path.as_str());
+            let open = reveal.is_some_and(|f| in_folder(f, &sub.path));
+            let response = site_tree::selectable_folder(ui, sub, "site-manager-folder", selected, open, |ui| {
+                self.folder_items(ui, sub, folders, reveal, new_in, next, result)
+            });
             let response = response.interact(egui::Sense::click_and_drag());
             response.dnd_set_drag_payload(DragItem::Folder(sub.path.clone()));
             drop_zone(ui, &response, folders, &sub.path, result);
@@ -554,19 +642,28 @@ impl SiteManager {
                 }
             });
         }
+        if new_in == Some(folder.path.as_str()) {
+            self.new_site_row(ui, true);
+        }
         for p in &folder.sites {
             let selected = self.selected_site() == Some(p.id.as_str());
+            // A folder selected after the site is what a new site goes in: only it is highlighted.
+            let highlighted = selected && self.focus_folder.is_none();
             let response = ui
                 .push_id(("site", &p.id), |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         site_tree::row_lead(ui, p.tab_color.map(crate::menu::color32));
                         site_tree::badge(ui, p.protocol);
-                        ui.selectable_label(selected, p.display_name())
+                        ui.selectable_label(highlighted, p.display_name())
                     })
                     .inner
                 })
                 .inner;
+            if matches!(&self.reveal, Some((Reveal::Site(id), _)) if id == &p.id) {
+                response.scroll_to_me(Some(egui::Align::Center));
+                self.reveal = None;
+            }
             let response = response.interact(egui::Sense::click_and_drag());
             // The site being edited must be saved before it can be moved.
             if !selected || (!self.is_dirty() && self.unsaved.is_none()) {
@@ -625,8 +722,12 @@ impl SiteManager {
         result: &mut SiteManagerResult,
     ) {
         let response = response.on_hover_text(tr!("site_manager.double_click_connect", arg0 = sidebar::summary(p)));
-        if response.clicked() && !selected {
-            *next = Some(Next::Select(Some(Selection::Site(p.id.clone()))));
+        if response.clicked() {
+            // Clicking the selected site again, after a folder, makes it the place for a new site.
+            self.focus_folder = None;
+            if !selected {
+                *next = Some(Next::Select(Some(Selection::Site(p.id.clone()))));
+            }
         }
         let idle = !self.is_dirty() && self.unsaved.is_none();
         // The first click of the double click selected it; connect only if nothing is pending.
@@ -665,9 +766,14 @@ impl SiteManager {
         });
     }
 
-    /// Where a new site or folder goes: the folder last clicked, else the selected site's.
+    /// Where a new site or folder goes: the folder selected in the tree after the site, else the
+    /// selected site's (or the new site's) folder.
     fn target_folder(&self) -> String {
-        self.focus_folder.clone().unwrap_or_else(|| self.current_folder())
+        // The grid shows no folders, so none can be the selected one there.
+        match (&self.focus_folder, self.view) {
+            (Some(folder), SiteView::Tree) => folder.clone(),
+            _ => normalize_folder(&self.current_folder()),
+        }
     }
 
     /// The new-folder, rename and delete dialogs for folders. Returns the change to make.
