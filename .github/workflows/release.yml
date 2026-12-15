@@ -1,5 +1,5 @@
-# Builds the Windows packages (x64 and ARM64) and the macOS apps (Apple silicon and Intel; DMG and ZIP) and
-# publishes them as a GitHub release.
+# Builds the Windows packages (x64 and ARM64), the macOS apps (Apple silicon and Intel; DMG and ZIP) and the
+# Linux packages (x64 and arm64; tar.gz) and publishes them as a GitHub release.
 #
 #   git tag v0.1.0 && git push origin v0.1.0     -> release "v0.1.0" with every package
 #   Actions tab -> Release -> Run workflow        -> the same builds, kept as workflow artifacts
@@ -7,8 +7,9 @@
 #
 # The tag must match the version in Cargo.toml. Both Windows architectures are built on one x64
 # runner: ARM64 is cross-compiled (clang, preinstalled with LLVM, builds the crypto library).
-# Both macOS architectures are built on one Apple silicon runner (x64 cross-compiled). The
-# release is published only when every build succeeded.
+# Both macOS architectures are built on one Apple silicon runner (x64 cross-compiled). Each Linux
+# architecture is built natively on Ubuntu 22.04 (its glibc 2.35 is the oldest one the package
+# runs on). The release is published only when every build succeeded.
 #
 # Code signing, when its repository secrets are set (without them the builds are as before):
 #   Windows  WINDOWS_CERT_PFX (base64 of the .pfx), WINDOWS_CERT_PASSWORD
@@ -39,7 +40,7 @@ jobs:
     outputs:
       codesigned: ${{ steps.package.outputs.codesigned }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -90,7 +91,7 @@ jobs:
           "codesigned=$(if ($options.CodeSign) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
 
       - name: Keep the packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playterm-windows
           path: |
@@ -106,7 +107,7 @@ jobs:
       signed: ${{ steps.certificate.outputs.signed }}
       notarized: ${{ steps.package.outputs.notarized }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -185,7 +186,7 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
 
       - name: Keep the packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playterm-macos
           path: |
@@ -194,21 +195,84 @@ jobs:
             dist/SHA256SUMS-macos.txt
           if-no-files-found: error
 
+  linux:
+    name: linux (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+
+      - name: Tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$TAG" ]; then
+            echo "tag $TAG does not match the Cargo.toml version $version" >&2
+            exit 1
+          fi
+
+      # ALSA (RDP sound), udev (serial ports) and OpenSSL (RDP TLS) for the build.
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libssl-dev pkg-config
+
+      # The tests run in CI on Linux x64 and arm64; here only the release build.
+      - name: Build and package
+        run: scripts/package-linux.sh
+
+      - name: Check the package
+        run: |
+          tar -xzf dist/playterm-*-linux-${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP"
+          file "$RUNNER_TEMP"/playterm-*/playterm
+          ldd "$RUNNER_TEMP"/playterm-*/playterm
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: playterm-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS-linux-*.txt
+          if-no-files-found: error
+
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     permissions:
       contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Download the packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -238,6 +302,8 @@ jobs:
           fi
           windows_sums=$(tr -d '\r' < dist/SHA256SUMS.txt)
           macos_sums=$(cat dist/SHA256SUMS-macos.txt)
+          cat dist/SHA256SUMS-linux-*.txt > dist/SHA256SUMS-linux.txt
+          linux_sums=$(cat dist/SHA256SUMS-linux.txt)
           tick='`'
           fence='```'
           cat > dist/packages.md <<EOF
@@ -251,10 +317,14 @@ jobs:
           | ${tick}playterm-*-macos-x64.dmg${tick} | Intel Macs, macOS 11 or later |
           | ${tick}playterm-*-macos-arm64.zip${tick} | The same app for Apple silicon as a ZIP (unzip and move ${tick}playterm.app${tick} to Applications) |
           | ${tick}playterm-*-macos-x64.zip${tick} | The same app for Intel Macs as a ZIP |
+          | ${tick}playterm-*-linux-x64.tar.gz${tick} | 64-bit Linux on Intel / AMD, glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36, ...; unpack and run ${tick}playterm${tick}) |
+          | ${tick}playterm-*-linux-arm64.tar.gz${tick} | 64-bit Linux on ARM (aarch64), glibc 2.35 or later |
 
           $windows_note
 
           $macos_note
+
+          The Linux packages need X11 or Wayland with OpenGL, ALSA, libudev and OpenSSL 3. playterm does not update itself on Linux.
 
           SHA-256 of the Windows packages (${tick}SHA256SUMS.txt.sig${tick} is its Ed25519 signature, checked by the in-app updater):
           ${fence}
@@ -265,9 +335,14 @@ jobs:
           ${fence}
           $macos_sums
           ${fence}
+
+          SHA-256 of the Linux packages (${tick}SHA256SUMS-linux.txt${tick}):
+          ${fence}
+          $linux_sums
+          ${fence}
           EOF
           python3 scripts/release-notes.py --tag "$TAG" --repository "$GH_REPO" \
             --package-notes dist/packages.md --output dist/notes.md
           cd dist
-          gh release create "$TAG" *.dmg *.zip SHA256SUMS.txt SHA256SUMS.txt.sig SHA256SUMS-macos.txt \
+          gh release create "$TAG" *.dmg *.zip *.tar.gz SHA256SUMS.txt SHA256SUMS.txt.sig SHA256SUMS-macos.txt SHA256SUMS-linux.txt \
             --verify-tag --title "playterm $TAG" --notes-file notes.md
