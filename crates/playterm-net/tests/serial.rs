@@ -32,6 +32,7 @@ fn params(port: &str) -> ConnectParams {
         cols: 80,
         rows: 24,
         known_hosts: std::env::temp_dir().join("playterm-serial-test-known_hosts"),
+        openssh_known_hosts: Vec::new(),
         connect_timeout: ConnectParams::DEFAULT_CONNECT_TIMEOUT,
         jump: None,
         x11: None,

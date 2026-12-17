@@ -66,8 +66,11 @@ pub struct ConnectParams {
     pub term_type: String,
     pub cols: u16,
     pub rows: u16,
-    /// known_hosts file used to verify SSH host keys.
+    /// known_hosts file used to verify SSH host keys; keys the user accepts are recorded here.
     pub known_hosts: PathBuf,
+    /// OpenSSH known_hosts files (`~/.ssh/known_hosts`, the system file) also trusted, read only:
+    /// a host OpenSSH knows is not asked about, and a different key there is refused.
+    pub openssh_known_hosts: Vec<PathBuf>,
     /// Longest wait for the server while connecting (TCP, handshake, login), not counting
     /// time spent waiting on the user. Unused for serial ports.
     pub connect_timeout: Duration,
@@ -568,6 +571,7 @@ mod tests {
             cols: 80,
             rows: 24,
             known_hosts: Default::default(),
+            openssh_known_hosts: Vec::new(),
             connect_timeout: Duration::from_secs(60),
             jump: None,
             x11: None,

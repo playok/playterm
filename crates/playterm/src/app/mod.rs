@@ -108,6 +108,24 @@ enum Modal {
 /// Font size changes from zooming are saved once they have settled for this long.
 const SETTINGS_SAVE_DELAY: Duration = Duration::from_secs(1);
 
+/// OpenSSH's user and system known_hosts files, read (never written) beside the app's own, so a
+/// server already trusted with OpenSSH is not asked about again. Tests use none: they must not
+/// depend on the machine's files.
+fn openssh_known_hosts_files() -> Vec<PathBuf> {
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let mut files = vec![expand_home("~/.ssh/known_hosts")];
+    if cfg!(windows) {
+        if let Some(data) = std::env::var_os("ProgramData") {
+            files.push(PathBuf::from(data).join("ssh").join("ssh_known_hosts"));
+        }
+    } else {
+        files.push(PathBuf::from("/etc/ssh/ssh_known_hosts"));
+    }
+    files
+}
+
 /// Starts another playterm process (its own window) with a local prompt.
 fn open_new_window() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -231,6 +249,8 @@ pub struct PlaytermApp {
     net: NetRuntime,
     waker: Waker,
     known_hosts: PathBuf,
+    /// OpenSSH's known_hosts files: trusted for SSH host keys, shown in the trust manager, never written.
+    openssh_known_hosts: Vec<PathBuf>,
     store: ProfileStore,
     vault: Vault,
     vault_worker: vault_worker::Worker,
@@ -344,6 +364,7 @@ impl PlaytermApp {
             net: NetRuntime::new().context(t!("app.mod.could_not_start_the_network_runtime"))?,
             waker: Arc::new(move || ctx.request_repaint()),
             known_hosts: config_dir.join("known_hosts"),
+            openssh_known_hosts: openssh_known_hosts_files(),
             vault: Vault::with_keys(config_dir.join("vault.toml"), key_store(config_dir)),
             vault_worker: vault_worker::Worker::default(),
             vault_todo: Vec::new(),

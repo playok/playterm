@@ -31,6 +31,7 @@ fn params(known_hosts: PathBuf, port_variable: &str) -> ConnectParams {
         cols: 80,
         rows: 24,
         known_hosts,
+        openssh_known_hosts: Vec::new(),
         connect_timeout: Duration::from_secs(10),
         jump: None,
         x11: None,
