@@ -40,35 +40,38 @@ pub(crate) fn openssh_text(openssh: &[PathBuf]) -> String {
 /// `%ProgramData%\ssh` may not exist, and any local account can create it there with a CA or a
 /// key of its own. A skipped file only makes the app ask; it never adds trust.
 pub(crate) fn read_openssh(path: &Path) -> Option<String> {
-    if !secure::only_trusted_writers(path) {
-        return None;
-    }
-    std::fs::read_to_string(path).ok()
+    secure::read(path)
 }
 
 #[cfg(not(windows))]
 mod secure {
     /// `/etc/ssh` is root's, and `~/.ssh` is the user's own.
-    pub(super) fn only_trusted_writers(_: &std::path::Path) -> bool {
-        true
+    pub(super) fn read(path: &std::path::Path) -> Option<String> {
+        std::fs::read_to_string(path).ok()
     }
 }
 
 #[cfg(windows)]
 mod secure {
-    use std::os::windows::ffi::OsStrExt as _;
-    use std::path::Path;
+    use std::ffi::OsString;
+    use std::fs::File;
+    use std::io::Read as _;
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use std::path::{Path, PathBuf};
     use std::ptr::{addr_of, null_mut};
 
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GENERIC_ALL, GENERIC_WRITE, HANDLE, LocalFree};
-    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
     use windows_sys::Win32::Security::{
         ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation, INHERIT_ONLY_ACE, IsWellKnownSid,
         OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid,
         WinLocalSystemSid,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_APPEND_DATA, FILE_DELETE_CHILD, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA, WRITE_DAC, WRITE_OWNER,
+        DELETE, FILE_APPEND_DATA, FILE_DELETE_CHILD, FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED, FILE_WRITE_ATTRIBUTES,
+        FILE_WRITE_DATA, FILE_WRITE_EA, GetFinalPathNameByHandleW, VOLUME_NAME_DOS, WRITE_DAC, WRITE_OWNER,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -86,14 +89,52 @@ mod secure {
         | GENERIC_WRITE
         | GENERIC_ALL;
 
-    /// True when the file and its folder are owned by SYSTEM, Administrators or the current user
-    /// and only they may write to, replace or re-permission them, as OpenSSH for Windows requires
-    /// of its own files. Anything that cannot be checked counts as unsafe.
-    pub(super) fn only_trusted_writers(path: &Path) -> bool {
+    /// The file's text when it and the folder it really is in (links followed) are owned by
+    /// SYSTEM, Administrators or the current user and only they may write to, replace or
+    /// re-permission them, as OpenSSH for Windows requires of its own files. The file is opened
+    /// once: its permissions are checked on that handle and the text is read from it, so a link
+    /// switched after the check cannot bring in another file. Anything that cannot be checked
+    /// counts as unsafe.
+    pub(super) fn read(path: &Path) -> Option<String> {
         // TOKEN_USER and the SID it points to, aligned for both.
         let mut token_user = [0u64; 16];
-        let Some(user) = current_user(&mut token_user) else { return false };
-        secured(path, user) && path.parent().is_none_or(|folder| folder.as_os_str().is_empty() || secured(folder, user))
+        let user = current_user(&mut token_user)?;
+        let mut file = File::open(path).ok()?;
+        if !secured(file.as_raw_handle(), user) {
+            return None;
+        }
+        let folder = final_path(&file)?.parent()?.to_owned();
+        let folder = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder).ok()?;
+        if !secured(folder.as_raw_handle(), user) {
+            return None;
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
+        Some(text)
+    }
+
+    /// Where the open file really is, links resolved.
+    fn final_path(file: &File) -> Option<PathBuf> {
+        let mut buffer = vec![0u16; 512];
+        loop {
+            // SAFETY: `buffer` is writable for the length given; the handle is open.
+            let len = unsafe {
+                GetFinalPathNameByHandleW(
+                    file.as_raw_handle(),
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+                )
+            } as usize;
+            if len == 0 {
+                return None;
+            }
+            if len < buffer.len() {
+                return Some(PathBuf::from(OsString::from_wide(&buffer[..len])));
+            }
+            // Too small: `len` is the size needed, terminator included.
+            buffer.resize(len, 0);
+        }
     }
 
     fn current_user(buffer: &mut [u64; 16]) -> Option<PSID> {
@@ -122,13 +163,13 @@ mod secure {
         }
     }
 
-    fn secured(path: &Path, user: PSID) -> bool {
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    fn secured(handle: HANDLE, user: PSID) -> bool {
         let (mut owner, mut dacl, mut descriptor): (PSID, *mut ACL, PSECURITY_DESCRIPTOR) = (null_mut(), null_mut(), null_mut());
-        // SAFETY: `wide` is NUL-terminated; the outputs point into `descriptor`, freed below.
+        // SAFETY: the handle is open with read access (READ_CONTROL); the outputs point into
+        // `descriptor`, freed below.
         let status = unsafe {
-            GetNamedSecurityInfoW(
-                wide.as_ptr(),
+            GetSecurityInfo(
+                handle,
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 &mut owner,
@@ -167,7 +208,7 @@ mod secure {
                 mask & WRITE_ACCESS == 0 || trusted(sid, user)
             })
         };
-        // SAFETY: `descriptor` was allocated by GetNamedSecurityInfoW and is not used after this.
+        // SAFETY: `descriptor` was allocated by GetSecurityInfo and is not used after this.
         unsafe { LocalFree(descriptor) };
         ok
     }
@@ -293,5 +334,15 @@ mod tests {
         // Another account could write to the file itself.
         grant(&file);
         assert_eq!(read_openssh(&file), None);
+
+        // A junction is followed: the folder the file really is in is checked.
+        let open = dir.path().join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::write(open.join("ssh_known_hosts"), "host.example").unwrap();
+        grant(&open);
+        let link = dir.path().join("link");
+        let status = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(&link).arg(&open).output().unwrap();
+        assert!(status.status.success(), "{status:?}");
+        assert_eq!(read_openssh(&link.join("ssh_known_hosts")), None);
     }
 }
