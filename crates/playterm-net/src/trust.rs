@@ -75,7 +75,7 @@ pub fn trusted_hosts(ssh_file: &Path) -> io::Result<Vec<TrustedHost>> {
 pub fn openssh_trusted_hosts(files: &[PathBuf]) -> Vec<TrustedHost> {
     files
         .iter()
-        .filter_map(|path| Some(parse_entries(&std::fs::read_to_string(path).ok()?, TrustKind::Ssh, Some(path))))
+        .filter_map(|path| Some(parse_entries(&crate::host_keys::read_openssh(path)?, TrustKind::Ssh, Some(path))))
         .flatten()
         .collect()
 }

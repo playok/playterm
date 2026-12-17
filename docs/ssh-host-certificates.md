@@ -1,6 +1,6 @@
 # OpenSSH 호스트 인증서
 
-사용자가 신뢰한 CA 공개 키를 앱 설정 폴더의 `known_hosts`에 직접 등록한다. OpenSSH의 `~/.ssh/known_hosts`와 시스템 `ssh_known_hosts`에 있는 `@cert-authority`·`@revoked`도 읽기 전용으로 함께 적용한다(#299). 이 파일들에서 해석할 수 없는 마커 줄은 건너뛰고, 앱 파일의 잘못된 마커는 지금처럼 오류로 처리한다. CA 개인 키는 앱에 넣지 않는다. OpenSSH의 [호스트 인증서/CA 방식](https://man.openbsd.org/ssh-keygen#CERTIFICATES)을 사용한다.
+사용자가 신뢰한 CA 공개 키를 앱 설정 폴더의 `known_hosts`에 직접 등록한다. OpenSSH의 `~/.ssh/known_hosts`와 시스템 `ssh_known_hosts`에 있는 `@cert-authority`·`@revoked`도 읽기 전용으로 함께 적용한다(#299). Windows에서는 파일과 폴더의 소유자가 SYSTEM·Administrators·현재 사용자가 아니거나 다른 계정에 쓰기 권한이 있으면 그 파일 전체를 건너뛴다. 이 파일들에서 해석할 수 없는 마커 줄은 건너뛰고, 앱 파일의 잘못된 마커는 지금처럼 오류로 처리한다. CA 개인 키는 앱에 넣지 않는다. OpenSSH의 [호스트 인증서/CA 방식](https://man.openbsd.org/ssh-keygen#CERTIFICATES)을 사용한다.
 
 ```text
 @cert-authority *.example.com ssh-ed25519 AAAA...관리자가_확인한_CA_공개키
