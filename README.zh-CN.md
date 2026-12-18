@@ -36,6 +36,7 @@ playterm 是使用 Rust（egui、alacritty_terminal、russh、IronRDP）开发�
 
 - **Windows：**解压 ZIP 后运行 `playterm.exe`，无需另行安装 VC++ 运行时。可执行文件未经压缩（不使用 UPX），以免被杀毒软件误报拦截。
 - **macOS 11 及以上：**打开 DMG，将 `playterm.app` 拖到 Applications，也可使用 ZIP。签名、公证和首次启动说明见发行说明及 [macOS 详细指南（英文）](README.en.md#macos-app)。
+- **Linux（glibc 2.35 及以上）：**解压 tar.gz 后运行 `playterm`。需要 X11 或 Wayland（OpenGL）、ALSA、libudev、OpenSSL 3 以及 `libxkbcommon-x11`、`libxcb-xkb`。若因 `libxkbcommon-x11.so could not be loaded` 退出，在 Ubuntu/Debian 上运行 `sudo apt install libxkbcommon-x11-0 libxcb-xkb1`。Linux 没有应用内更新，请从发行页面下载新版本，并用 `SHA256SUMS-linux.txt` 校验。[Linux 详细说明（英文）](README.en.md#linux)。
 - 应用内自动安装更新仅支持 Windows。macOS 会打开新版本的下载页面。
 
 在“工具 → 设置”的语言选项中选择 **简体中文**。修改会立即预览，取消则恢复原设置；保存后重启仍会保留。界面语言与远程连接的字符编码互不影响。

@@ -324,7 +324,7 @@ jobs:
 
           $macos_note
 
-          The Linux packages need X11 or Wayland with OpenGL, ALSA, libudev and OpenSSL 3. playterm does not update itself on Linux.
+          The Linux packages need X11 or Wayland with OpenGL, ALSA, libudev, OpenSSL 3, and libxkbcommon-x11 with libxcb-xkb (on Ubuntu/Debian: ${tick}sudo apt install libxkbcommon-x11-0 libxcb-xkb1${tick}). playterm does not update itself on Linux.
 
           SHA-256 of the Windows packages (${tick}SHA256SUMS.txt.sig${tick} is its Ed25519 signature, checked by the in-app updater):
           ${fence}

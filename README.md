@@ -11,8 +11,8 @@
 
 **관리하는 모든 장비를 한 창에서 — SSH, Telnet, 시리얼 콘솔, Windows 원격 데스크톱을 탭으로.**
 
-playterm은 Rust(egui + alacritty_terminal + russh + IronRDP)로 만든 Windows 터미널입니다.
-x64·ARM64용 실행 파일 하나로 동작하며, 설치나 런타임 설치가 필요 없습니다.
+playterm은 Rust(egui + alacritty_terminal + russh + IronRDP)로 만든 Windows·macOS·Linux 터미널입니다.
+x64·ARM64용 실행 파일 하나로 동작하며, 설치나 런타임 설치가 필요 없습니다(Linux는 [아래 시스템 라이브러리](#linux)가 필요합니다).
 
 ![SSH에 접속한 playterm (다크 테마)](docs/screenshots/main-dark.png)
 
@@ -156,6 +156,23 @@ RUSTUP_TOOLCHAIN=1.95 scripts/package-macos.sh arm64   # 기본이 아닌 툴체
   티켓을 붙인(`stapler staple`) 뒤 Gatekeeper 판정을 확인하고 zip 을 다시 만듭니다.
 - 터미널 기본 글꼴은 Menlo, 한글은 Apple SD Gothic Neo 로 그립니다. SSH 기본 사용자는 `USER`, 에이전트는 `SSH_AUTH_SOCK` 을 씁니다.
 - 앱 안의 자동 설치는 Windows 에서만 됩니다. macOS 에서는 새 버전(그 릴리스에 이 Mac 용 zip 이 있을 때)을 알려 주고 릴리스 페이지를 엽니다.
+
+### Linux
+
+릴리스의 `playterm-<버전>-linux-<arch>.tar.gz`(x64 / arm64)를 풀고 `playterm` 을 실행합니다. glibc 2.35 이상(Ubuntu 22.04, Debian 12, Fedora 36 이후)이
+필요하고, X11 또는 Wayland(OpenGL), ALSA, libudev, OpenSSL 3, 그리고 키보드 처리에 쓰는 `libxkbcommon-x11`·`libxcb-xkb` 가 필요합니다.
+이 두 라이브러리는 실행 중에 불러오므로(`dlopen`) `ldd` 결과에는 나타나지 않습니다. 데스크톱이 없는 최소 설치나 VM 에서는 빠져 있을 수 있습니다.
+
+Ubuntu/Debian 에서 `libxkbcommon-x11.so could not be loaded` 오류로 종료되면:
+
+```sh
+sudo apt install libxkbcommon-x11-0 libxcb-xkb1
+```
+
+- Linux 에서는 앱 안 업데이트(새 버전 알림 포함)를 제공하지 않으니 새 버전은 릴리스 페이지에서 직접 받으세요.
+  무결성은 `SHA256SUMS-linux.txt` 로 확인합니다(`sha256sum -c --ignore-missing SHA256SUMS-linux.txt`).
+- 직접 패키지를 만들려면 Linux 에서 `scripts/package-linux.sh` 를 실행합니다(빌드 의존성은 [CONTRIBUTING.md](CONTRIBUTING.md)).
+  그 기계의 아키텍처용 `dist/playterm-<버전>-linux-<arch>.tar.gz` 와 `dist/SHA256SUMS-linux-<arch>.txt` 를 만듭니다.
 
 ## 실행
 
@@ -486,6 +503,7 @@ SSH 호스트 인증서는 `known_hosts`에 신뢰하는 CA를 등록해 사용�
 **나중에** 를 고르면 메뉴 막대 오른쪽의 **⬆ 새 버전** 으로 다시 열 수 있고, **이 버전 건너뛰기** 를 고르면 그 버전은 다시 알리지 않습니다.
 exe 가 쓰기 권한이 없는 폴더(예: `Program Files`)에 있으면 설치할 수 없으니 릴리스 페이지에서 직접 받으세요.
 macOS 에서는 서명된 `playterm.app` 을 앱이 직접 바꾸지 않고, **다운로드 페이지 열기** 로 릴리스 페이지를 엽니다.
+Linux 에서는 새 버전을 확인하지 않으니 [릴리스 페이지](https://github.com/playok/playterm/releases)에서 직접 받으세요.
 
 ## 설정 파일
 
