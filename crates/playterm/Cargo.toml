@@ -33,7 +33,7 @@ zip = { version = "9.3.0", default-features = false, features = ["deflate-flate2
 [dev-dependencies]
 # The SSH test server, for the screen-flow tests.
 playterm-net = { version = "0.8.7", path = "../playterm-net", features = ["testing"] }
-egui_kittest = { version = "0.37.0", features = ["eframe"] }
+egui_kittest = { version = "0.38.1", features = ["eframe"] }
 tempfile = "3.27.0"
 winit = { version = "0.30.13", default-features = false }
 
