@@ -48,16 +48,32 @@ impl Authorities {
     }
 }
 
-pub(crate) fn load(path: &Path, host: &str, port: u16) -> anyhow::Result<Authorities> {
-    parse(&crate::trust::read(path)?, host, port)
+/// CA and revocation markers for the host: from the app's known_hosts, where a malformed marker
+/// is an error, and from OpenSSH's files (read only), where one is skipped.
+pub(crate) fn load(path: &Path, openssh: &[std::path::PathBuf], host: &str, port: u16) -> anyhow::Result<Authorities> {
+    let mut authorities = parse(&crate::trust::read(path)?, host, port)?;
+    let target = crate::host_keys::openssh_target(host, port);
+    collect(&mut authorities, &crate::host_keys::openssh_text(openssh), &target, false)?;
+    Ok(authorities)
 }
 
 fn parse(text: &str, host: &str, port: u16) -> anyhow::Result<Authorities> {
     let target = if port == 22 { host.to_owned() } else { format!("[{host}]:{port}") };
     let mut authorities = Authorities::default();
+    collect(&mut authorities, text, &target, true)?;
+    Ok(authorities)
+}
+
+fn collect(authorities: &mut Authorities, text: &str, target: &str, strict: bool) -> anyhow::Result<()> {
     for raw in text.lines().map(str::trim).filter(|line| line.starts_with('@')) {
-        let entry = KnownHosts::new(raw).next().context("Empty SSH trust marker")??;
-        if !matches_host(entry.host_patterns(), &target) {
+        // OpenSSH separates fields by any blanks; the parser wants single spaces.
+        let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let entry = match KnownHosts::new(&raw).next().context("Empty SSH trust marker").and_then(|e| e.map_err(anyhow::Error::from)) {
+            Ok(entry) => entry,
+            Err(e) if strict => return Err(e),
+            Err(_) => continue,
+        };
+        if !matches_host(entry.host_patterns(), target) {
             continue;
         }
         match entry.marker() {
@@ -66,10 +82,10 @@ fn parse(text: &str, host: &str, port: u16) -> anyhow::Result<Authorities> {
             None => {}
         }
     }
-    Ok(authorities)
+    Ok(())
 }
 
-fn matches_host(patterns: &HostPatterns, host: &str) -> bool {
+pub(crate) fn matches_host(patterns: &HostPatterns, host: &str) -> bool {
     match patterns {
         HostPatterns::HashedName { salt, hash } => {
             Hmac::<Sha1>::new_from_slice(salt).is_ok_and(|mac| mac.chain_update(host.as_bytes()).verify_slice(hash).is_ok())

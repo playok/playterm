@@ -820,6 +820,7 @@ impl Fixture {
             cols: 80,
             rows: 24,
             known_hosts: self.known_hosts.clone(),
+            openssh_known_hosts: Vec::new(),
             connect_timeout: ConnectParams::DEFAULT_CONNECT_TIMEOUT,
             jump: None,
             x11: None,
@@ -966,6 +967,44 @@ fn configured_ca_refuses_a_bare_key_downgrade_without_question() {
     let handle = fx.connect(ConnectParams { password: Some("secret".into()), ..fx.params() });
     assert!(matches!(skip_notices(&handle), SessionEvent::Closed(Some(_))));
     assert_eq!(std::fs::read_to_string(&fx.known_hosts).unwrap(), trust);
+}
+
+#[test]
+fn openssh_known_hosts_is_trusted_read_only() {
+    let fx = Fixture::new("openssh-known-hosts", &[]);
+    let openssh = fx.dir.join("openssh_known_hosts");
+    let params = || ConnectParams {
+        password: Some("secret".into()),
+        openssh_known_hosts: vec![fx.dir.join("missing"), openssh.clone()],
+        ..fx.params()
+    };
+    let key = fx.host_key.public_key().to_openssh().unwrap();
+
+    // A key OpenSSH already knows connects without a question and is not copied.
+    let known = format!("# OpenSSH\n[127.0.0.1]:{} {key}\n", fx.port);
+    std::fs::write(&openssh, &known).unwrap();
+    let h = fx.connect(params());
+    expect_connected(&h);
+    h.close();
+    assert!(!fx.known_hosts.exists(), "nothing is learned into the app's file");
+    assert_eq!(std::fs::read_to_string(&openssh).unwrap(), known, "the OpenSSH file is never written");
+
+    // Another key there, even of another type, is a changed key: refused, naming the file.
+    let other = random_key(Algorithm::Ecdsa { curve: russh::keys::EcdsaCurve::NistP256 }).public_key().to_openssh().unwrap();
+    let changed = format!("[127.0.0.1]:{} {other}\n", fx.port);
+    std::fs::write(&openssh, &changed).unwrap();
+    let h = fx.connect(params());
+    match skip_notices(&h) {
+        SessionEvent::Closed(Some(error)) => assert!(error.contains(&openssh.display().to_string()), "{error}"),
+        other => panic!("a changed key in the OpenSSH file must be refused: {other:?}"),
+    }
+    assert!(!fx.known_hosts.exists());
+
+    // A key revoked in the OpenSSH file is refused too.
+    std::fs::write(&openssh, format!("@revoked [127.0.0.1]:{} {key}\n", fx.port)).unwrap();
+    let h = fx.connect(params());
+    assert!(matches!(skip_notices(&h), SessionEvent::Closed(Some(_))));
+    assert!(!fx.known_hosts.exists());
 }
 
 #[test]

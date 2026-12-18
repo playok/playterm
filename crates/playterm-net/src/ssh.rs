@@ -24,6 +24,8 @@ pub(crate) struct ClientHandler {
     host: String,
     port: u16,
     known_hosts: PathBuf,
+    /// OpenSSH's known_hosts files, trusted too but never written.
+    openssh_known_hosts: Vec<PathBuf>,
     sink: EventSink,
     /// Remote (-R) rules, to route channels the server opens back to us.
     remote_forwards: Vec<ForwardRule>,
@@ -59,7 +61,7 @@ impl client::Handler for ClientHandler {
     }
 
     async fn check_server_key(&mut self, server_key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
-        let authorities = crate::host_certificate::load(&self.known_hosts, &self.host, self.port)?;
+        let authorities = crate::host_certificate::load(&self.known_hosts, &self.openssh_known_hosts, &self.host, self.port)?;
         let key = match server_key {
             PublicKeyOrCertificate::Certificate(cert) => {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
@@ -77,22 +79,33 @@ impl client::Handler for ClientHandler {
         }
 
         crate::trust::read(&self.known_hosts).context(t!("ssh.could_not_check_known_hosts"))?;
-        let known =
-            known_hosts::known_host_keys_path(&self.host, self.port, &self.known_hosts).context(t!("ssh.could_not_check_known_hosts"))?;
-        if known.iter().any(|(_, recorded)| recorded.key_data() == key.key_data()) {
+        let known = crate::host_keys::recorded(&self.known_hosts, &self.openssh_known_hosts, &self.host, self.port)
+            .context(t!("ssh.could_not_check_known_hosts"))?;
+        // A match in any file trusts the key, as OpenSSH does with its user and system files.
+        if known.iter().any(|recorded| recorded.key.key_data() == key.key_data()) {
             return Ok(true);
         }
-        // Any other key for a host we know is a changed key, whatever its type: a
-        // man-in-the-middle offering only another algorithm must not pass as a first visit.
+        // Any other key for a host we know is a changed key, whatever its type and whichever
+        // file has it: a man-in-the-middle offering only another algorithm must not pass as a
+        // first visit.
         if !known.is_empty() {
-            let types: Vec<String> = known.iter().map(|(_, k)| k.algorithm().to_string()).collect();
-            let lines: Vec<String> = known.iter().map(|(line, _)| line.to_string()).collect();
+            let types: Vec<String> = known.iter().map(|recorded| recorded.key.algorithm().to_string()).collect();
+            let mut files: Vec<&Path> = Vec::new();
+            for recorded in &known {
+                if !files.contains(&recorded.path.as_path()) {
+                    files.push(&recorded.path);
+                }
+            }
+            let lines: Vec<String> = files
+                .iter()
+                .map(|file| known.iter().filter(|r| r.path == *file).map(|r| r.line.to_string()).collect::<Vec<_>>().join(", "))
+                .collect();
             bail!(tr!(
                 "ssh.warning_the_host_key_has_changed_got_a",
                 arg0 = types.join(", "),
                 arg1 = key.algorithm(),
-                arg2 = self.known_hosts.display(),
-                arg3 = lines.join(", ")
+                arg2 = files.iter().map(|file| file.display().to_string()).collect::<Vec<_>>().join(" / "),
+                arg3 = lines.join(" / ")
             ));
         }
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
@@ -198,11 +211,11 @@ fn remote_forward_rule<'a>(rules: &'a [ForwardRule], address: &str, port: u32) -
 /// Host key algorithms in `order`, those already known for the host first, as OpenSSH does: a
 /// server with several host keys then shows the one on record, instead of another type that
 /// would be refused as a changed key.
-fn prefer_known_host_keys(order: &[Algorithm], host: &str, port: u16, known_hosts: &Path) -> Vec<Algorithm> {
-    let known: Vec<Algorithm> = known_hosts::known_host_keys_path(host, port, known_hosts)
+fn prefer_known_host_keys(order: &[Algorithm], host: &str, port: u16, known_hosts: &Path, openssh: &[PathBuf]) -> Vec<Algorithm> {
+    let known: Vec<Algorithm> = crate::host_keys::recorded(known_hosts, openssh, host, port)
         .unwrap_or_default()
         .into_iter()
-        .map(|(_, key)| key.algorithm())
+        .map(|recorded| recorded.key.algorithm())
         .collect();
     prefer(order, &known)
 }
@@ -245,7 +258,8 @@ fn connect_ssh<'a>(
     Box::pin(async move {
         // keepalive@openssh.com requests also notice a dead connection (no reply 3 times).
         let mut preferred = algorithm_preferences(params.ssh_legacy_algorithms);
-        preferred.key = Cow::Owned(prefer_known_host_keys(&preferred.key, &params.host, params.port, &params.known_hosts));
+        preferred.key =
+            Cow::Owned(prefer_known_host_keys(&preferred.key, &params.host, params.port, &params.known_hosts, &params.openssh_known_hosts));
         // Prefer the certificate when offered. Missing CA trust then rejects the
         // certificate instead of silently falling back to bare-key TOFU.
         preferred.host_key_certificates = Cow::Owned(preferred.key.to_vec());
@@ -258,6 +272,7 @@ fn connect_ssh<'a>(
             host: params.host.clone(),
             port: params.port,
             known_hosts: params.known_hosts.clone(),
+            openssh_known_hosts: params.openssh_known_hosts.clone(),
             sink: sink.clone(),
             remote_forwards: params.forwards.iter().filter(|r| r.kind == ForwardKind::Remote).cloned().collect(),
             x11,

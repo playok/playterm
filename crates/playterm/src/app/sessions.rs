@@ -180,6 +180,7 @@ impl PlaytermApp {
             cols: 80,
             rows: 24,
             known_hosts: self.known_hosts.clone(),
+            openssh_known_hosts: self.openssh_known_hosts.clone(),
             connect_timeout: std::time::Duration::from_secs(self.settings.connect_timeout.into()),
             jump: None,
             x11: (profile.protocol == Protocol::Ssh && profile.x11_forwarding).then(|| playterm_net::X11Request {

@@ -8,6 +8,7 @@ mod agent_forward;
 mod deadline;
 mod forward;
 mod host_certificate;
+mod host_keys;
 mod keepalive;
 pub mod ping;
 mod proxy;
@@ -37,7 +38,7 @@ pub use session::{
 };
 pub use sftp::{RemoteEntry, SftpConnection, SftpEvent, TransferState, TransferUpdate, is_safe_local_name, remote_join, remote_parent};
 pub use telnet::TelnetCodec;
-pub use trust::{TrustKind, TrustedHost, remove_trusted_host, trusted_hosts};
+pub use trust::{TrustKind, TrustedHost, openssh_trusted_hosts, remove_trusted_host, trusted_hosts};
 
 pub struct NetRuntime {
     rt: tokio::runtime::Runtime,

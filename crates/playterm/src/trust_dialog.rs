@@ -4,10 +4,12 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use playterm_i18n::{t, tr};
-use playterm_net::{TrustKind, TrustedHost, remove_trusted_host, trusted_hosts};
+use playterm_net::{TrustKind, TrustedHost, openssh_trusted_hosts, remove_trusted_host, trusted_hosts};
 
 pub struct TrustDialog {
     path: PathBuf,
+    /// OpenSSH's known_hosts files, listed read only.
+    openssh: Vec<PathBuf>,
     entries: Vec<TrustedHost>,
     pending: Option<TrustedHost>,
     error: Option<String>,
@@ -15,15 +17,16 @@ pub struct TrustDialog {
 }
 
 impl TrustDialog {
-    pub fn new(path: PathBuf) -> Self {
-        let mut dialog = Self { path, entries: Vec::new(), pending: None, error: None, search: String::new() };
+    pub fn new(path: PathBuf, openssh: Vec<PathBuf>) -> Self {
+        let mut dialog = Self { path, openssh, entries: Vec::new(), pending: None, error: None, search: String::new() };
         dialog.refresh();
         dialog
     }
 
     fn refresh(&mut self) {
         match trusted_hosts(&self.path) {
-            Ok(entries) => {
+            Ok(mut entries) => {
+                entries.extend(openssh_trusted_hosts(&self.openssh));
                 self.entries = entries;
                 self.error = None;
             }
@@ -62,27 +65,31 @@ impl TrustDialog {
                 } else {
                     ui.heading(t!("trust_dialog.remembered_host_keys_and_certificates"));
                     ui.label(t!("trust_dialog.trust_records_for_ssh_hosts_including_jump_hosts"));
+                    ui.label(t!("trust_dialog.openssh_entries_are_read_only"));
                     ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(t!("trust_dialog.search_hosts")));
                     ui.separator();
                     egui::ScrollArea::vertical().max_height(330.0).show(ui, |ui| {
                         if self.entries.is_empty() {
                             ui.label(t!("trust_dialog.no_remembered_hosts"));
                         }
-                        for entry in &self.entries {
+                        for (index, entry) in self.entries.iter().enumerate() {
                             if !entry.host.to_lowercase().contains(&self.search.to_lowercase()) {
                                 continue;
                             }
-                            ui.push_id((entry.kind as u8, entry.line), |ui| {
+                            ui.push_id(index, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.strong(match entry.kind {
                                         TrustKind::Ssh => "SSH",
                                         TrustKind::Rdp => "RDP",
                                     });
                                     ui.label(&entry.host);
-                                    if ui.button(t!("trust_dialog.remove")).clicked() {
+                                    if entry.openssh.is_none() && ui.button(t!("trust_dialog.remove")).clicked() {
                                         self.pending = Some(entry.clone());
                                     }
                                 });
+                                if let Some(file) = &entry.openssh {
+                                    ui.weak(tr!("trust_dialog.openssh_file_read_only", arg0 = file.display()));
+                                }
                                 ui.label(tr!("trust_dialog.line", arg0 = entry.algorithm, arg1 = entry.line));
                                 ui.monospace(&entry.fingerprint);
                                 ui.separator();

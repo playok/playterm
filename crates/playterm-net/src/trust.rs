@@ -21,6 +21,8 @@ pub struct TrustedHost {
     pub host: String,
     pub algorithm: String,
     pub fingerprint: String,
+    /// Set for an entry of an OpenSSH known_hosts file: trusted too, but never changed here.
+    pub openssh: Option<PathBuf>,
     raw: String,
 }
 
@@ -64,39 +66,65 @@ fn path_for(ssh_file: &Path, kind: TrustKind) -> PathBuf {
 pub fn trusted_hosts(ssh_file: &Path) -> io::Result<Vec<TrustedHost>> {
     let mut entries = Vec::new();
     for kind in [TrustKind::Ssh, TrustKind::Rdp] {
-        for (index, raw) in read(&path_for(ssh_file, kind))?.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let fields: Vec<_> = line.split_whitespace().collect();
-            let marked = kind == TrustKind::Ssh && fields[0].starts_with('@');
-            let start = usize::from(marked);
-            let host = fields.get(start).copied().unwrap_or(line).to_owned();
-            let (algorithm, fingerprint) = match kind {
-                TrustKind::Rdp => ("Certificate SHA-256".into(), fields.get(1).copied().unwrap_or("Invalid entry").into()),
-                TrustKind::Ssh => {
-                    let key = fields
-                        .get(start + 1)
-                        .zip(fields.get(start + 2))
-                        .and_then(|(algorithm, value)| PublicKey::from_openssh(&format!("{algorithm} {value}")).ok());
-                    match key {
-                        Some(key) => {
-                            let marker = if marked { format!("{} ", fields[0]) } else { String::new() };
-                            (format!("{marker}{}", key.algorithm()), key.fingerprint(HashAlg::Sha256).to_string())
-                        }
-                        None => ("Invalid entry".into(), line.into()),
-                    }
-                }
-            };
-            entries.push(TrustedHost { kind, line: index + 1, host, algorithm, fingerprint, raw: raw.into() });
-        }
+        entries.extend(parse_entries(&read(&path_for(ssh_file, kind))?, kind, None));
     }
     Ok(entries)
 }
 
+/// The SSH entries of OpenSSH's known_hosts files, read only; a missing or unreadable file is skipped.
+pub fn openssh_trusted_hosts(files: &[PathBuf]) -> Vec<TrustedHost> {
+    files
+        .iter()
+        .filter_map(|path| Some(parse_entries(&crate::host_keys::read_openssh(path)?, TrustKind::Ssh, Some(path))))
+        .flatten()
+        .collect()
+}
+
+fn parse_entries(text: &str, kind: TrustKind, openssh: Option<&Path>) -> Vec<TrustedHost> {
+    let mut entries = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let marked = kind == TrustKind::Ssh && fields[0].starts_with('@');
+        let start = usize::from(marked);
+        let host = fields.get(start).copied().unwrap_or(line).to_owned();
+        let (algorithm, fingerprint) = match kind {
+            TrustKind::Rdp => ("Certificate SHA-256".into(), fields.get(1).copied().unwrap_or("Invalid entry").into()),
+            TrustKind::Ssh => {
+                let key = fields
+                    .get(start + 1)
+                    .zip(fields.get(start + 2))
+                    .and_then(|(algorithm, value)| PublicKey::from_openssh(&format!("{algorithm} {value}")).ok());
+                match key {
+                    Some(key) => {
+                        let marker = if marked { format!("{} ", fields[0]) } else { String::new() };
+                        (format!("{marker}{}", key.algorithm()), key.fingerprint(HashAlg::Sha256).to_string())
+                    }
+                    None => ("Invalid entry".into(), line.into()),
+                }
+            }
+        };
+        entries.push(TrustedHost {
+            kind,
+            line: index + 1,
+            host,
+            algorithm,
+            fingerprint,
+            openssh: openssh.map(Path::to_owned),
+            raw: raw.into(),
+        });
+    }
+    entries
+}
+
 /// Removes only the exact line the user reviewed. A concurrent edit requires refreshing.
 pub fn remove_trusted_host(ssh_file: &Path, entry: &TrustedHost) -> io::Result<()> {
+    if entry.openssh.is_some() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "OpenSSH known_hosts files are not changed here"));
+    }
     let path = path_for(ssh_file, entry.kind);
     let _lock = lock(&path)?;
     let text = read(&path)?;
@@ -150,5 +178,24 @@ mod tests {
         assert_eq!(read(&ssh).unwrap(), "# keep comment\r\ninvalid\r\n");
         remove_trusted_host(&ssh, &entries[2]).unwrap();
         assert!(read(&dir.path().join("known_rdp_hosts")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn openssh_entries_are_listed_but_never_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let openssh = dir.path().join("openssh_known_hosts");
+        let key = russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519).unwrap();
+        let text = format!("# comment\nserver.example {}\n", key.public_key().to_openssh().unwrap());
+        std::fs::write(&openssh, &text).unwrap();
+        let entries = openssh_trusted_hosts(&[dir.path().join("missing"), openssh.clone()]);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            (entries[0].host.as_str(), entries[0].line, entries[0].openssh.as_deref()),
+            ("server.example", 2, Some(openssh.as_path()))
+        );
+        assert_eq!(entries[0].fingerprint, key.public_key().fingerprint(HashAlg::Sha256).to_string());
+        // Even passed as the app's file, an OpenSSH entry is refused.
+        assert!(remove_trusted_host(&openssh, &entries[0]).is_err());
+        assert_eq!(read(&openssh).unwrap(), text);
     }
 }
