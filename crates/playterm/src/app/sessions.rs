@@ -174,6 +174,7 @@ impl PlaytermApp {
             forwards: profile.forwards.clone(),
             serial: profile.serial.clone(),
             keepalive: profile.keepalive.clone(),
+            paste_delay: profile.paste_delay.clamped(),
             rdp: profile.rdp.clone(),
             desktop: self.view_px,
             term_type: profile.term_type.clone(),

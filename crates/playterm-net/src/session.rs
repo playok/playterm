@@ -11,6 +11,7 @@ use crate::keepalive::KeepAlive;
 use crate::rdp::{RdpFrame, RdpInput, RdpSettings, SharedScreen};
 use crate::serial::SerialSettings;
 use crate::sftp::SftpConnection;
+use playterm_types::PasteDelay;
 
 /// Called from network threads whenever a new event is queued, so the UI can wake up.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -58,6 +59,8 @@ pub struct ConnectParams {
     pub serial: SerialSettings,
     /// Keeps the connection from timing out while idle.
     pub keepalive: KeepAlive,
+    /// Pacing for pasted text (devices that drop input sent too fast).
+    pub paste_delay: PasteDelay,
     /// Options for [`Protocol::Rdp`].
     pub rdp: RdpSettings,
     /// Size of the tab in pixels: the RDP desktop size when it follows the tab.
@@ -101,6 +104,7 @@ impl fmt::Debug for ConnectParams {
             .field("ssh_legacy_algorithms", &self.ssh_legacy_algorithms)
             .field("forwards", &self.forwards)
             .field("keepalive", &self.keepalive)
+            .field("paste_delay", &self.paste_delay)
             .field("rdp", &self.rdp)
             .field("term_type", &self.term_type)
             .field("connect_timeout", &self.connect_timeout)
@@ -197,6 +201,9 @@ impl AuthPrompt {
 #[derive(Debug)]
 pub(crate) enum SessionCommand {
     Input(Vec<u8>),
+    /// Pasted text: paced by [`crate::paste`] per [`ConnectParams::paste_delay`] before the
+    /// connection sees it as [`SessionCommand::Input`].
+    Paste(Vec<u8>),
     Resize {
         cols: u16,
         rows: u16,
@@ -283,6 +290,13 @@ impl SessionHandle {
     pub fn send(&self, data: Vec<u8>) {
         if !data.is_empty() {
             let _ = self.commands.send(SessionCommand::Input(data));
+        }
+    }
+
+    /// Pasted text, sent with the site's paste delay. Typing Ctrl+C stops what is left of it.
+    pub fn paste(&self, data: Vec<u8>) {
+        if !data.is_empty() {
+            let _ = self.commands.send(SessionCommand::Paste(data));
         }
     }
 
@@ -565,6 +579,7 @@ mod tests {
             forwards: Vec::new(),
             serial: Default::default(),
             keepalive: Default::default(),
+            paste_delay: Default::default(),
             rdp: Default::default(),
             desktop: (1024, 768),
             term_type: "xterm".into(),

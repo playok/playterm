@@ -10,6 +10,7 @@ mod forward;
 mod host_certificate;
 mod host_keys;
 mod keepalive;
+mod paste;
 pub mod ping;
 mod proxy;
 mod rdp;
@@ -30,6 +31,7 @@ use std::io;
 
 pub use forward::{ForwardKind, ForwardRule};
 pub use keepalive::{KeepAlive, KeepAliveMode, decode_escapes};
+pub use playterm_types::PasteDelay;
 pub use rdp::{RdpFrame, RdpInput, RdpMouseButton, RdpSettings, scancode};
 pub use secret::Password;
 pub use serial::{SerialFlow, SerialParity, SerialPortEntry, SerialSettings, list_ports};
@@ -58,6 +60,8 @@ impl NetRuntime {
             rdp::spawn(params, commands, sink);
             return handle;
         }
+        let _guard = self.rt.enter();
+        let commands = paste::pace_commands(params.paste_delay, commands, &sink);
         self.rt.spawn(async move {
             let result = match params.protocol {
                 Protocol::Ssh => ssh::run(params, commands, sink.clone()).await,
