@@ -20,7 +20,8 @@ use ironrdp_cliprdr::backend::{ClipboardMessage, ClipboardMessageProxy, CliprdrB
 use ironrdp_connector::connection_activation::ConnectionActivationState;
 use ironrdp_connector::sspi::generator::NetworkRequest;
 use ironrdp_connector::{
-    BitmapConfig, ClientConnector, ConnectorError, ConnectorErrorKind, ConnectorResult, Credentials, DesktopSize, ServerName,
+    AudioPlaybackMode, BitmapConfig, ClientConnector, ConnectorError, ConnectorErrorKind, ConnectorResult, Credentials, DesktopSize,
+    ServerName,
 };
 use ironrdp_core::WriteBuf;
 use ironrdp_displaycontrol::client::DisplayControlClient;
@@ -600,7 +601,8 @@ fn connector_config(params: &ConnectParams, password: &str) -> anyhow::Result<ir
         keyboard_layout: 0,
         connection_type: ConnectionType::Lan,
         ime_file_name: String::new(),
-        bitmap: Some(BitmapConfig { lossy_compression: true, color_depth: 32, codecs }),
+        // Drawing orders would need rendering of their own; the server then sends bitmaps.
+        bitmap: Some(BitmapConfig { lossy_compression: true, color_depth: 32, codecs, drawing_orders: false }),
         dig_product_id: String::new(),
         client_dir: r"C:\Windows\System32\mstscax.dll".into(),
         alternate_shell: String::new(),
@@ -611,8 +613,11 @@ fn connector_config(params: &ConnectParams, password: &str) -> anyhow::Result<ir
         hardware_id: None,
         request_data: None,
         autologon: false,
+        // Superseded by `audio_playback_mode`, which is set and takes precedence.
+        #[expect(deprecated)]
         enable_audio_playback: params.rdp.sound,
         enable_audio_capture: false,
+        audio_playback_mode: Some(if params.rdp.sound { AudioPlaybackMode::Client } else { AudioPlaybackMode::Disabled }),
         performance_flags: PerformanceFlags::default(),
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
@@ -622,6 +627,8 @@ fn connector_config(params: &ConnectParams, password: &str) -> anyhow::Result<ir
         pointer_software_rendering: true,
         multitransport_flags: None,
         support_dyn_vc_gfx_protocol: false,
+        // What 0.12 announced without relative mouse input.
+        rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
     })
 }
 
@@ -1226,11 +1233,11 @@ mod tests {
         let mut params = test_params();
         assert!(params.rdp.sound, "on by default, as mstsc");
         let on = client_connector(&params, "pw", None, addr).unwrap();
-        assert!(on.config.enable_audio_playback);
+        assert_eq!(on.config.audio_playback_mode(), AudioPlaybackMode::Client);
         assert!(on.static_channels.get_by_type::<ironrdp_rdpsnd::client::Rdpsnd>().is_some());
         params.rdp.sound = false;
         let off = client_connector(&params, "pw", None, addr).unwrap();
-        assert!(!off.config.enable_audio_playback, "the server is told not to send sound");
+        assert_eq!(off.config.audio_playback_mode(), AudioPlaybackMode::Disabled, "the server is told not to send sound");
         assert!(off.static_channels.get_by_type::<ironrdp_rdpsnd::client::Rdpsnd>().is_none());
     }
 

@@ -278,7 +278,9 @@ async fn key_file(
                 return Ok(KeyAttempt::Unusable);
             }
         } else if state.claim_certificate(cert)? {
-            let result = session.authenticate_openssh_cert(params.username.as_str(), Arc::new(key.clone()), cert.clone()).await?;
+            let hash = rsa_hash(session, key.algorithm()).await?;
+            let signer = PrivateKeyWithHashAlg::new(Arc::new(key.clone()), hash);
+            let result = session.authenticate_openssh_cert(params.username.as_str(), signer, cert.clone()).await?;
             state.record_key(&result, key.public_key());
             let attempt = record(result, state);
             if matches!(attempt, KeyAttempt::Accepted | KeyAttempt::Rejected { keep_trying: false }) || params.certificate_file.is_some() {
