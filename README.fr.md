@@ -36,6 +36,7 @@ Téléchargez le paquet correspondant à votre système et à votre processeur d
 
 - **Windows :** décompressez le ZIP et lancez `playterm.exe`. Le redistribuable VC++ n’est pas nécessaire. Les exécutables ne sont pas compressés (pas d’UPX), pour éviter les blocages par erreur des antivirus.
 - **macOS 11 ou ultérieur :** ouvrez le DMG et glissez `playterm.app` dans Applications ; le ZIP est aussi disponible. Pour la signature, la notarisation et le premier lancement, consultez les notes de version et le [guide macOS en anglais](README.en.md#macos-app).
+- **Linux (glibc 2.35 ou ultérieur) :** décompressez le tar.gz et lancez `playterm`. Il faut X11 ou Wayland (OpenGL), ALSA, libudev, OpenSSL 3, ainsi que `libxkbcommon-x11` et `libxcb-xkb`. Si le programme s’arrête avec `libxkbcommon-x11.so could not be loaded`, exécutez `sudo apt install libxkbcommon-x11-0 libxcb-xkb1` sous Ubuntu/Debian. Il n’y a pas de mise à jour depuis l’application sous Linux : téléchargez les nouvelles versions depuis la page des versions et vérifiez-les avec `SHA256SUMS-linux.txt`. [Détails Linux en anglais](README.en.md#linux).
 - L’installation des mises à jour depuis l’application fonctionne uniquement sous Windows. Sous macOS, l’application ouvre la page de téléchargement.
 
 Sélectionnez **Français** dans le champ de langue d’Outils → Paramètres. Les changements sont prévisualisés immédiatement ; Annuler rétablit la sélection précédente. La langue enregistrée est conservée au redémarrage. La langue de l’interface et l’encodage de la connexion sont indépendants.

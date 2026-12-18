@@ -2,13 +2,14 @@
 # Builds the release executable for this Linux machine and packs it into
 # dist/playterm-<version>-linux-<arch>.tar.gz (arch: x64 or arm64, the machine's own; no cross
 # build). The archive holds one folder, playterm-<version>-linux-<arch>/, with the executable,
-# a desktop entry, the icon, the README and the license.
+# a desktop entry, the icon, the READMEs (Korean and English) and the license.
 #
 #   scripts/package-linux.sh                  # build and package
 #   scripts/package-linux.sh --skip-build     # package what an earlier build made (no cargo)
 #
 # At run time the executable needs the usual desktop libraries (X11 or Wayland, OpenGL), ALSA,
-# libudev and OpenSSL 3; the release workflow builds it on Ubuntu 22.04 (glibc 2.35).
+# libudev, OpenSSL 3 and libxkbcommon-x11 with libxcb-xkb (loaded with dlopen, so ldd does not
+# list them); the release workflow builds it on Ubuntu 22.04 (glibc 2.35).
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,6 +41,7 @@ cp "$exe" "$stage/playterm"
 cp assets/playterm.png "$stage/playterm.png"
 cp LICENSE "$stage/LICENSE"
 cp README.md "$stage/README.md"
+cp README.en.md "$stage/README.en.md"
 cat > "$stage/playterm.desktop" <<EOF
 [Desktop Entry]
 Type=Application

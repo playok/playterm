@@ -36,6 +36,7 @@ Laden Sie unter [GitHub Releases](https://github.com/playok/playterm/releases) d
 
 - **Windows:** ZIP entpacken und `playterm.exe` starten. Das VC++ Redistributable muss nicht zusätzlich installiert werden. Die Programme sind nicht komprimiert (kein UPX), damit Virenscanner sie nicht fälschlich blockieren.
 - **macOS ab Version 11:** DMG öffnen und `playterm.app` nach Applications ziehen; alternativ das ZIP verwenden. Informationen zu Signierung, Notarisierung und erstem Start stehen in den Versionshinweisen und der [englischen macOS-Anleitung](README.en.md#macos-app).
+- **Linux (glibc ab 2.35):** tar.gz entpacken und `playterm` starten. Benötigt werden X11 oder Wayland (OpenGL), ALSA, libudev, OpenSSL 3 sowie `libxkbcommon-x11` und `libxcb-xkb`. Beendet sich das Programm mit `libxkbcommon-x11.so could not be loaded`, unter Ubuntu/Debian `sudo apt install libxkbcommon-x11-0 libxcb-xkb1` ausführen. Unter Linux gibt es keine Updates in der Anwendung: Neue Versionen von der Release-Seite herunterladen und mit `SHA256SUMS-linux.txt` prüfen. [Linux-Details auf Englisch](README.en.md#linux).
 - Updates direkt in der Anwendung zu installieren ist nur unter Windows möglich. Unter macOS öffnet die Anwendung die Downloadseite.
 
 Wählen Sie unter Extras → Einstellungen die Sprache **Deutsch**. Änderungen werden sofort angezeigt; Abbrechen stellt die vorherige Auswahl wieder her. Die gespeicherte Sprache bleibt nach einem Neustart erhalten. Oberflächensprache und Zeichencodierung einer Verbindung sind voneinander unabhängig.

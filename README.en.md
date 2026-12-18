@@ -11,8 +11,8 @@ and [release notes](https://github.com/playok/playterm/releases) for shipped fea
 
 **One window for every box you manage — SSH, Telnet, serial consoles and Windows Remote Desktop, in tabs.**
 
-playterm is a native Windows terminal written in Rust (egui + alacritty_terminal + russh + IronRDP).
-It ships as a single portable `.exe` for x64 and ARM64, with no installer and no runtime to install.
+playterm is a terminal for Windows, macOS and Linux written in Rust (egui + alacritty_terminal + russh + IronRDP).
+It ships as a single portable executable for x64 and ARM64, with no installer and no runtime to install (Linux needs the [system libraries below](#linux)).
 
 ![playterm connected over SSH (dark theme)](docs/screenshots/main-dark.png)
 
@@ -159,6 +159,23 @@ RUSTUP_TOOLCHAIN=1.95 scripts/package-macos.sh arm64   # with a toolchain other 
 - The terminal font defaults to Menlo, with Apple SD Gothic Neo for Hangul. The default SSH user is `USER`, and the agent is `SSH_AUTH_SOCK`.
 - Installing updates from within the app works on Windows only. On macOS a new version (when its release has a zip for this Mac) is announced
   and its release page opened.
+
+### Linux
+
+Unpack `playterm-<version>-linux-<arch>.tar.gz` (x64 / arm64) from a release and run `playterm`. It needs glibc 2.35 or later (Ubuntu 22.04,
+Debian 12, Fedora 36 and later), X11 or Wayland with OpenGL, ALSA, libudev, OpenSSL 3, and `libxkbcommon-x11` with `libxcb-xkb` for the keyboard.
+Those two libraries are loaded at run time (`dlopen`), so `ldd` does not list them; minimal installs and VMs without a desktop may lack them.
+
+If playterm exits with `libxkbcommon-x11.so could not be loaded` on Ubuntu/Debian:
+
+```sh
+sudo apt install libxkbcommon-x11-0 libxcb-xkb1
+```
+
+- playterm does not update itself on Linux (nor announce new versions): download new versions from the releases page.
+  Check them with `SHA256SUMS-linux.txt` (`sha256sum -c --ignore-missing SHA256SUMS-linux.txt`).
+- To make a package yourself, run `scripts/package-linux.sh` on Linux (build dependencies are in [CONTRIBUTING.md](CONTRIBUTING.md)).
+  It makes `dist/playterm-<version>-linux-<arch>.tar.gz` and `dist/SHA256SUMS-linux-<arch>.txt` for the machine's own architecture.
 
 ## Running
 
@@ -518,6 +535,7 @@ start, and the new version takes effect when playterm restarts (**Restart now**,
 menu bar opens the dialog again; **Skip this version** stops offering that version. An exe in a folder without write access (such as
 `Program Files`) cannot be updated: download the new version from the releases page.
 On macOS playterm does not replace the signed `playterm.app` itself: **Open the download page** opens the release page.
+On Linux playterm does not look for new versions: download them from the [releases page](https://github.com/playok/playterm/releases).
 
 ## Configuration files
 
