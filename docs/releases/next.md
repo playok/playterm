@@ -8,6 +8,9 @@ UNRELEASED — v0.8.7 이후 개발 변경을 여기에 기록합니다. v0.8.7�
 
 - rlogin이 창 크기 협상(RFC 1282)을 지원합니다. 서버가 긴급 데이터로 창 크기를 요청하면 현재 크기를 보내고, 이후 터미널 크기를 바꿀 때마다 다시 보냅니다. 직접 접속할 때는 예약된 소스 포트(512–1023)에서 접속을 시도해 `.rhosts`/`hosts.equiv` 신뢰 인증을 쓰는 `rlogind`에도 로그인할 수 있습니다. 예약 포트를 쓸 수 없으면 임의 포트로 접속합니다. 서버가 로그인을 거부하면 서버가 보낸 사유를 보여 주고, 예약 포트를 쓰지 못한 경우에는 그것이 원인일 수 있다고 알려 줍니다. [#300](https://github.com/playok/playterm/issues/300)
 
+- 의존성 정책을 CI에 넣었습니다. PR과 master push마다 cargo-deny로 라이선스와 RustSec 권고를 검사하고, MPL-2.0은 이유를 남긴 크레이트별 예외로만 허용합니다. Dependabot이 Cargo와 GitHub Actions 업데이트를 매주 열고, 워크플로의 Actions는 커밋 SHA로 고정했습니다. [#207](https://github.com/playok/playterm/issues/207)
+- SSH 라이브러리(russh 0.66)와 RDP 라이브러리(ironrdp-connector 0.13)를 올려 RSA 타이밍 공격 권고(RUSTSEC-2023-0071)가 패치된 `rsa 0.10.0`을 씁니다. `p521` 권고(RUSTSEC-2026-0662)와 yanked 의존성도 함께 갱신했습니다. OpenSSH 사용자 인증서로 RSA 키 인증을 할 때도 일반 RSA 키처럼 서버가 지원하는 `rsa-sha2-512`/`rsa-sha2-256`으로 서명합니다.
+
 ## Fixes
 
 - 아직 없습니다.
