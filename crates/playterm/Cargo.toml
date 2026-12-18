@@ -10,7 +10,7 @@ anyhow = "1.0.104"
 arboard = "3.7.0"
 chrono = "0.4.45"
 directories = "6.0.0"
-eframe = { version = "0.37.0", features = ["glow"] }
+eframe = { version = "0.38.1", features = ["glow"] }
 egui_material_icons = { version = "0.9.0", default-features = false, features = ["outline"] }
 egui_tiles = "0.18"
 encoding_rs = "0.8.44"
