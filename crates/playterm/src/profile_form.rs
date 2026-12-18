@@ -213,6 +213,26 @@ fn serial_rows(
         }
     });
     ui.end_row();
+
+    ui.label(t!("profile_form.signals_when_opened"));
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut s.dtr, "DTR");
+        let rts = ui.add_enabled(s.controls_rts(), egui::Checkbox::new(&mut s.rts, "RTS"));
+        if !s.controls_rts() {
+            rts.on_disabled_hover_text(t!("profile_form.rts_is_driven_by_hardware_flow_control"));
+        }
+    });
+    ui.end_row();
+
+    ui.label(t!("profile_form.break_length"));
+    ui.add(
+        egui::DragValue::new(&mut s.break_ms).range(SerialSettings::MIN_BREAK_MS..=SerialSettings::MAX_BREAK_MS).speed(10).suffix(" ms"),
+    );
+    ui.end_row();
+
+    ui.label(t!("profile_form.local_echo"));
+    ui.checkbox(&mut s.local_echo, t!("profile_form.show_what_you_type_for_devices_that_do_not"));
+    ui.end_row();
     submit
 }
 
@@ -1022,6 +1042,7 @@ impl ProfileForm {
                 .ok_or(t!("profile_form.the_speed_baud_must_be_a_positive_integer"))?;
             p.host = p.serial.port.clone();
             p.port = 0;
+            p.serial.break_ms = p.serial.break_ms.clamp(SerialSettings::MIN_BREAK_MS, SerialSettings::MAX_BREAK_MS);
             p.identity_file.clear();
             p.forwards.clear();
             if p.term_type.trim().is_empty() {

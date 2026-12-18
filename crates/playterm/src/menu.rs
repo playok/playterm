@@ -52,6 +52,8 @@ pub enum Command {
     /// The SFTP explorer sliding in at the right edge, following the active tab.
     ToggleSftpPanel,
     Break(usize),
+    /// Turn the DTR (`false`) or RTS (`true`) output of a serial tab over.
+    SerialSignal(usize, bool),
     StartLog(usize, LogMode),
     StopLog(usize),
     RevealLog(usize),
@@ -193,6 +195,12 @@ pub fn tab_color_menu(ui: &mut egui::Ui, out: &mut Option<Command>, i: usize, cu
 /// BREAK and logging for tab `i`. Used by the tools menu and the tab context menu.
 pub fn session_items(ui: &mut egui::Ui, out: &mut Option<Command>, i: usize, s: &Session) {
     item(ui, out, t!("menu.send_break"), "", s.can_break(), Command::Break(i));
+    if let Some((dtr, rts)) = s.serial_signals() {
+        check(ui, out, "DTR", "", dtr, Command::SerialSignal(i, false));
+        if let Some(rts) = rts {
+            check(ui, out, "RTS", "", rts, Command::SerialSignal(i, true));
+        }
+    }
     submenu(ui, t!("menu.log"), |ui| {
         if s.terminal.log().is_some() {
             item(ui, out, t!("menu.stop_logging"), "", true, Command::StopLog(i));

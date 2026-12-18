@@ -887,6 +887,26 @@ mod tests {
     }
 
     #[test]
+    fn serial_older_settings_keep_the_old_behaviour_and_defaults_are_not_written() {
+        let old: playterm_types::SerialSettings = toml::from_str("port = 'COM3'\nbaud = 115200").unwrap();
+        assert!(old.dtr && old.rts && !old.local_echo);
+        assert_eq!(old.break_duration(), std::time::Duration::from_millis(300));
+        let text = toml::to_string(&old).unwrap();
+        for key in ["dtr", "rts", "break_ms", "local_echo"] {
+            assert!(!text.contains(key), "{key} in {text}");
+        }
+        let set = playterm_types::SerialSettings { dtr: false, break_ms: 1500, local_echo: true, ..old };
+        assert_eq!(toml::from_str::<playterm_types::SerialSettings>(&toml::to_string(&set).unwrap()).unwrap(), set);
+    }
+
+    #[test]
+    fn serial_break_length_and_rts_ownership() {
+        let s = playterm_types::SerialSettings { break_ms: 1, ..Default::default() };
+        assert_eq!(s.break_duration().as_millis(), playterm_types::SerialSettings::MIN_BREAK_MS.into());
+        assert!(!playterm_types::SerialSettings { flow: playterm_types::SerialFlow::Hardware, ..Default::default() }.controls_rts());
+    }
+
+    #[test]
     fn roundtrip_and_remove() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub").join("sessions.toml");

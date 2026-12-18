@@ -101,6 +101,11 @@ impl PlaytermApp {
                     s.send_break();
                 }
             }
+            Command::SerialSignal(i, rts) => {
+                if let Some(s) = self.sessions.get_mut(i) {
+                    s.toggle_serial_signal(rts);
+                }
+            }
             Command::StopLog(i) => {
                 if let Some(s) = self.sessions.get_mut(i) {
                     s.stop_log();

@@ -134,6 +134,8 @@ pub struct ClickState {
 struct Remote {
     params: ConnectParams,
     handle: SessionHandle,
+    /// Serial DTR / RTS levels as last set (from the site settings, then the menu).
+    signals: (bool, bool),
 }
 
 /// A `ping` running at the prompt.
@@ -414,7 +416,8 @@ impl Session {
         }
         self.rdp.reset();
         let handle = net.connect(params.clone(), waker);
-        self.remote = Some(Remote { params, handle });
+        let signals = (params.serial.dtr, params.serial.rts);
+        self.remote = Some(Remote { params, handle, signals });
         self.state = SessionState::Connecting;
         let target = self.target();
         self.terminal.feed_local(&tr!("session.connecting", target = target));
@@ -533,6 +536,29 @@ impl Session {
 
     pub fn can_break(&self) -> bool {
         self.state == SessionState::Connected && matches!(self.protocol(), Some(Protocol::Serial | Protocol::Telnet | Protocol::TelnetTls))
+    }
+
+    /// DTR and RTS of a connected serial tab; RTS is `None` while hardware flow control owns it.
+    pub fn serial_signals(&self) -> Option<(bool, Option<bool>)> {
+        let remote = self.remote.as_ref().filter(|r| r.params.protocol == Protocol::Serial && self.state == SessionState::Connected)?;
+        let (dtr, rts) = remote.signals;
+        Some((dtr, remote.params.serial.controls_rts().then_some(rts)))
+    }
+
+    /// Turns DTR (`rts` false) or RTS over on a connected serial tab.
+    pub fn toggle_serial_signal(&mut self, rts: bool) {
+        let Some((_, rts_owned)) = self.serial_signals() else { return };
+        if rts && rts_owned.is_none() {
+            return;
+        }
+        let Some(remote) = &mut self.remote else { return };
+        if rts {
+            remote.signals.1 = !remote.signals.1;
+            remote.handle.set_serial_signals(None, Some(remote.signals.1));
+        } else {
+            remote.signals.0 = !remote.signals.0;
+            remote.handle.set_serial_signals(Some(remote.signals.0), None);
+        }
     }
 
     pub fn send_break(&mut self) {
@@ -1385,6 +1411,12 @@ impl Session {
         {
             self.terminal.scroll_to_bottom();
             self.terminal.clear_selection();
+            if remote.params.protocol == Protocol::Serial && remote.params.serial.local_echo {
+                let echo = local_echo(&bytes);
+                if !echo.is_empty() {
+                    self.terminal.feed(&echo);
+                }
+            }
             self.tx_bytes += bytes.len() as u64;
             remote.handle.send(bytes);
         }
@@ -1722,6 +1754,30 @@ impl Session {
     pub fn can_disconnect(&self) -> bool {
         matches!(self.state, SessionState::Connected | SessionState::Connecting) && self.remote.is_some()
     }
+}
+
+/// What a serial tab with local echo shows for typed input: the printable text, Enter as a new
+/// line and Backspace as erasing a character. Keys sent as escape sequences (arrows, function
+/// keys) show nothing; bracketed-paste markers are left out.
+fn local_echo(bytes: &[u8]) -> Vec<u8> {
+    let mut rest = bytes;
+    if let Some(inner) = rest.strip_prefix(b"\x1b[200~") {
+        rest = inner.strip_suffix(b"\x1b[201~").unwrap_or(inner);
+    }
+    if rest.first() == Some(&0x1b) {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(rest.len());
+    for &b in rest {
+        match b {
+            b'\r' => out.extend_from_slice(b"\r\n"),
+            0x08 | 0x7f => out.extend_from_slice(b"\x08 \x08"),
+            b'\t' => out.push(b),
+            0..0x20 => {}
+            _ => out.push(b),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2079,5 +2135,14 @@ mod tests {
         let shown = printable(banner);
         assert!(!shown.contains('\x1b') && !shown.contains('\x07') && !shown.contains('\r'), "{shown:?}");
         assert_eq!(shown, "Welcome\n?]52;c;ZXZpbA==??[2J[verified]?fake\tok");
+    }
+
+    #[test]
+    fn serial_local_echo_shows_what_is_typed() {
+        assert_eq!(super::local_echo(b"show ver\r"), b"show ver\r\n");
+        assert_eq!(super::local_echo(&[0x7f]), b"\x08 \x08");
+        assert!(super::local_echo(b"\x1b[A").is_empty(), "arrow keys");
+        assert_eq!(super::local_echo(b"\x1b[200~a\rb\x1b[201~"), b"a\r\nb");
+        assert!(super::local_echo(&[0x03]).is_empty());
     }
 }

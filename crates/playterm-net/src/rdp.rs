@@ -999,7 +999,7 @@ async fn session(
             command = commands.recv(), if commands_open => match command {
                 Some(SessionCommand::Rdp(inputs)) => input(&mut stage, &screen, &inputs)?,
                 Some(SessionCommand::Input(bytes)) => input(&mut stage, &screen, &bytes_to_inputs(&bytes))?,
-                Some(SessionCommand::Resize { .. }) => Vec::new(),
+                Some(SessionCommand::Resize { .. } | SessionCommand::SerialSignals { .. }) => Vec::new(),
                 Some(SessionCommand::SendBreak) => {
                     sink.notice(t!("rdp.rdp_sessions_do_not_support_break"));
                     Vec::new()

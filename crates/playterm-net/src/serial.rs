@@ -10,9 +10,6 @@ use tokio::sync::mpsc;
 use crate::keepalive::{IdleTimer, sleep_until};
 use crate::session::{ConnectParams, EventSink, SessionCommand, SessionEvent};
 
-/// How long the line is held in the break state (devices expect 250–500 ms).
-const BREAK_DURATION: Duration = Duration::from_millis(300);
-
 pub use playterm_types::{SerialFlow, SerialParity, SerialSettings};
 
 fn serial_builder(settings: &SerialSettings) -> anyhow::Result<tokio_serial::SerialPortBuilder> {
@@ -73,17 +70,44 @@ pub fn list_ports() -> Vec<SerialPortEntry> {
     ports
 }
 
-/// A line that can signal BREAK (used by consoles for ROMMON / password recovery).
-pub(crate) trait SendBreak {
-    fn send_break(&mut self) -> impl Future<Output = std::io::Result<()>> + Send;
+/// The control side of a serial line: BREAK (used by consoles for ROMMON / password recovery)
+/// and the DTR / RTS outputs.
+pub(crate) trait SerialLine {
+    fn send_break(&mut self, duration: Duration) -> impl Future<Output = std::io::Result<()>> + Send;
+    fn set_dtr(&mut self, on: bool) -> std::io::Result<()>;
+    fn set_rts(&mut self, on: bool) -> std::io::Result<()>;
 }
 
-impl SendBreak for tokio_serial::SerialStream {
-    async fn send_break(&mut self) -> std::io::Result<()> {
+impl SerialLine for tokio_serial::SerialStream {
+    async fn send_break(&mut self, duration: Duration) -> std::io::Result<()> {
         use tokio_serial::SerialPort as _;
         self.set_break().map_err(std::io::Error::other)?;
-        tokio::time::sleep(BREAK_DURATION).await;
+        tokio::time::sleep(duration).await;
         self.clear_break().map_err(std::io::Error::other)
+    }
+
+    fn set_dtr(&mut self, on: bool) -> std::io::Result<()> {
+        use tokio_serial::SerialPort as _;
+        self.write_data_terminal_ready(on).map_err(std::io::Error::other)
+    }
+
+    fn set_rts(&mut self, on: bool) -> std::io::Result<()> {
+        use tokio_serial::SerialPort as _;
+        self.write_request_to_send(on).map_err(std::io::Error::other)
+    }
+}
+
+/// Sets DTR and RTS as asked. A driver that cannot (some USB adapters have no such pins) is
+/// reported, not fatal: the line still carries data.
+fn apply_signals<S: SerialLine>(stream: &mut S, dtr: Option<bool>, rts: Option<bool>, sink: &EventSink, report: bool) {
+    for (name, level, result) in [("DTR", dtr, dtr.map(|on| stream.set_dtr(on))), ("RTS", rts, rts.map(|on| stream.set_rts(on)))] {
+        match (level, result) {
+            (Some(on), Some(Ok(()))) if report => {
+                sink.notice(if on { tr!("serial.line_on", line = name) } else { tr!("serial.line_off", line = name) });
+            }
+            (_, Some(Err(e))) => sink.notice(tr!("serial.cannot_set_line", e = e, line = name)),
+            _ => {}
+        }
     }
 }
 
@@ -92,13 +116,14 @@ pub(crate) async fn run(params: ConnectParams, commands: mpsc::UnboundedReceiver
     if settings.port.is_empty() {
         anyhow::bail!(t!("serial.choose_a_serial_port"));
     }
-    let stream = {
+    let mut stream = {
         use tokio_serial::SerialPortBuilderExt as _;
         serial_builder(settings)?.open_native_async().with_context(|| tr!("common.cannot_open", arg0 = settings.port))?
     };
     sink.send(SessionEvent::Connected);
+    apply_signals(&mut stream, Some(settings.dtr), settings.controls_rts().then_some(settings.rts), &sink, false);
     let idle = IdleTimer::new(&params.keepalive, false, &sink);
-    serve(stream, commands, sink, idle).await
+    serve(stream, commands, sink, idle, settings.break_duration()).await
 }
 
 /// Pumps bytes between the line and the session until closed.
@@ -107,9 +132,10 @@ pub(crate) async fn serve<S>(
     mut commands: mpsc::UnboundedReceiver<SessionCommand>,
     sink: EventSink,
     mut idle: IdleTimer,
+    break_duration: Duration,
 ) -> anyhow::Result<()>
 where
-    S: AsyncRead + AsyncWrite + SendBreak + Unpin,
+    S: AsyncRead + AsyncWrite + SerialLine + Unpin,
 {
     let mut buf = vec![0u8; 4096];
     loop {
@@ -129,9 +155,10 @@ where
                     idle.touch();
                 }
                 Some(SessionCommand::SendBreak) => {
-                    stream.send_break().await.context(t!("serial.cannot_send_break"))?;
+                    stream.send_break(break_duration).await.context(t!("serial.cannot_send_break"))?;
                     sink.notice(t!("common.sent_break"));
                 }
+                Some(SessionCommand::SerialSignals { dtr, rts }) => apply_signals(&mut stream, dtr, rts, &sink, true),
                 Some(SessionCommand::Resize { .. } | SessionCommand::Rdp(_)) => {}
                 Some(SessionCommand::ShellDir) => sink.send(SessionEvent::ShellDir(None)),
                 Some(SessionCommand::OpenSftp) => {
@@ -161,10 +188,17 @@ mod tests {
     use crate::keepalive::{KeepAlive, KeepAliveMode};
     use crate::session::SessionHandle;
 
-    /// In-memory "serial line" that counts BREAK signals.
+    /// In-memory "serial line" that counts BREAK signals and records DTR / RTS.
     struct FakeLine {
         io: DuplexStream,
         breaks: Arc<AtomicUsize>,
+        signals: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl FakeLine {
+        fn new(io: DuplexStream) -> Self {
+            Self { io, breaks: Arc::default(), signals: Arc::default() }
+        }
     }
 
     impl AsyncRead for FakeLine {
@@ -193,9 +227,23 @@ mod tests {
         }
     }
 
-    impl SendBreak for FakeLine {
-        async fn send_break(&mut self) -> std::io::Result<()> {
+    impl SerialLine for FakeLine {
+        async fn send_break(&mut self, duration: Duration) -> std::io::Result<()> {
             self.breaks.fetch_add(1, Ordering::Relaxed);
+            self.signals.lock().unwrap().push(format!("break {}ms", duration.as_millis()));
+            Ok(())
+        }
+
+        fn set_dtr(&mut self, on: bool) -> std::io::Result<()> {
+            self.signals.lock().unwrap().push(format!("dtr {on}"));
+            Ok(())
+        }
+
+        fn set_rts(&mut self, on: bool) -> std::io::Result<()> {
+            if self.signals.lock().unwrap().iter().any(|s| s == "fail rts") {
+                return Err(std::io::Error::other("no RTS pin"));
+            }
+            self.signals.lock().unwrap().push(format!("rts {on}"));
             Ok(())
         }
     }
@@ -216,7 +264,7 @@ mod tests {
         let (handle, commands, sink) = SessionHandle::new(Arc::new(|| {}));
         let keepalive = KeepAlive { mode: KeepAliveMode::Text, interval: 30, text: "\\x20\\b".into() };
         let idle = IdleTimer::new(&keepalive, false, &sink);
-        let task = tokio::spawn(serve(FakeLine { io: line, breaks: Arc::default() }, commands, sink, idle));
+        let task = tokio::spawn(serve(FakeLine::new(line), commands, sink, idle, Duration::from_millis(300)));
 
         let mut buf = [0u8; 2];
         device.read_exact(&mut buf).await.unwrap();
@@ -238,7 +286,13 @@ mod tests {
         let breaks = Arc::new(AtomicUsize::new(0));
         let (handle, commands, sink) = SessionHandle::new(Arc::new(|| {}));
         let idle = IdleTimer::new(&KeepAlive::default(), false, &sink);
-        let task = tokio::spawn(serve(FakeLine { io: line, breaks: breaks.clone() }, commands, sink, idle));
+        let task = tokio::spawn(serve(
+            FakeLine { breaks: breaks.clone(), ..FakeLine::new(line) },
+            commands,
+            sink,
+            idle,
+            Duration::from_millis(300),
+        ));
 
         device.write_all(b"Router>").await.unwrap();
         assert!(matches!(next_event(&handle).await, SessionEvent::Data(d) if d == b"Router>"));
@@ -254,6 +308,28 @@ mod tests {
 
         handle.close();
         task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn sets_dtr_rts_and_holds_break_as_configured() {
+        let (line, _device) = tokio::io::duplex(1024);
+        let fake = FakeLine::new(line);
+        let signals = fake.signals.clone();
+        let (handle, commands, sink) = SessionHandle::new(Arc::new(|| {}));
+        let idle = IdleTimer::new(&KeepAlive::default(), false, &sink);
+        let task = tokio::spawn(serve(fake, commands, sink, idle, Duration::from_millis(1500)));
+
+        handle.set_serial_signals(Some(false), None);
+        assert!(matches!(next_event(&handle).await, SessionEvent::Notice(n) if n.contains("DTR")));
+        handle.send_break();
+        assert!(matches!(next_event(&handle).await, SessionEvent::Notice(_)));
+        signals.lock().unwrap().push("fail rts".into());
+        handle.set_serial_signals(None, Some(true));
+        assert!(matches!(next_event(&handle).await, SessionEvent::Notice(n) if n.contains("RTS")), "a failure is told, not fatal");
+        handle.send(b"x".to_vec());
+        handle.close();
+        task.await.unwrap().unwrap();
+        assert_eq!(*signals.lock().unwrap(), ["dtr false", "break 1500ms", "fail rts"]);
     }
 
     #[test]
