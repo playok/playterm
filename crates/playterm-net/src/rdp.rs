@@ -1279,7 +1279,7 @@ mod tests {
             connector.static_channels.get_by_type::<ironrdp_rdpsnd::client::Rdpsnd>().is_some(),
             "servers use the device channel only next to an audio channel"
         );
-        assert!(!connector.config.enable_audio_playback, "the server is still told not to send sound");
+        assert_eq!(connector.config.audio_playback_mode(), AudioPlaybackMode::Disabled, "the server is still told not to send sound");
     }
 
     #[cfg(windows)]
