@@ -1,11 +1,13 @@
 //! Telnet client (RFC 854) with the options a terminal needs:
 //! BINARY (856), ECHO (857), SGA (858), TTYPE (1091), NAWS (1073).
 //!
+//! The same loop carries raw TCP and rlogin (RFC 1282), whose window size goes out of band.
+//!
 //! Negotiation is passive: we never start negotiating, so connecting to a raw TCP service
 //! that does not speak Telnet does not inject IAC bytes into its stream.
 
 use anyhow::Context as _;
-use playterm_i18n::t;
+use playterm_i18n::{t, tr};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
@@ -245,6 +247,189 @@ fn push_escaped(out: &mut Vec<u8>, b: u8) {
 
 trait TerminalStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> TerminalStream for T {}
+trait Writer: tokio::io::AsyncWrite + Send + Unpin {}
+impl<T: tokio::io::AsyncWrite + Send + Unpin> Writer for T {}
+
+fn split(stream: Box<dyn TerminalStream>) -> (Reader, Box<dyn Writer>) {
+    let (reader, writer) = tokio::io::split(stream);
+    (Reader::Stream(reader), Box::new(writer))
+}
+
+/// rlogin (RFC 1282): connects, preferably from a reserved source port, and logs in.
+async fn rlogin_login(params: &ConnectParams, sink: &EventSink) -> anyhow::Result<tokio::net::TcpStream> {
+    let local = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
+    let remote = if params.username.is_empty() { &local } else { &params.username };
+    anyhow::ensure!(![local.as_str(), remote, &params.term_type].iter().any(|s| s.contains('\0')), "Invalid rlogin field");
+    // A proxy opens the connection from its own port, so only a direct one can be reserved.
+    let reserved = if params.proxy.is_empty() { connect_from_reserved_port(&params.host, params.port).await? } else { None };
+    let reserved_port = reserved.is_some();
+    let mut tcp = match reserved {
+        Some(tcp) => tcp,
+        None => crate::proxy::connect(params, sink).await?,
+    };
+    tcp.set_nodelay(true)?;
+    tcp.write_all(format!("\0{local}\0{remote}\0{}/38400\0", params.term_type).as_bytes()).await?;
+    // The server answers one zero byte, or a byte 1 followed by its reason on one line.
+    let first = match tcp.read_u8().await {
+        Ok(0) => return Ok(tcp),
+        Ok(byte) => Some(byte),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => None,
+        Err(e) => return Err(e.into()),
+    };
+    let mut message = Vec::from_iter(first.filter(|&b| b != 1));
+    if first.is_some() {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            let mut chunk = [0u8; 256];
+            while message.len() < 1024 && !message.contains(&b'\n') {
+                match tcp.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => message.extend_from_slice(&chunk[..n]),
+                }
+            }
+        })
+        .await;
+    }
+    let reason = String::from_utf8_lossy(&message).lines().next().unwrap_or_default().replace(|c: char| c.is_control(), "");
+    let reason = reason.trim();
+    let mut error = if reason.is_empty() {
+        t!("telnet.the_rlogin_server_rejected_the_login").to_string()
+    } else {
+        tr!("telnet.the_rlogin_server_rejected_the_login_reason", reason = reason)
+    };
+    if !reserved_port {
+        error = format!("{error}. {}", t!("telnet.could_not_connect_from_a_reserved_source_port"));
+    }
+    Err(anyhow::anyhow!(error))
+}
+
+/// Connects from a reserved source port (512–1023), which a traditional rlogind needs before it
+/// trusts `.rhosts` / `hosts.equiv` and may otherwise refuse. `None` when this PC does not allow
+/// binding one (no privilege, as on Linux without root) or none is free, to connect from any port.
+async fn connect_from_reserved_port(host: &str, port: u16) -> anyhow::Result<Option<tokio::net::TcpStream>> {
+    use std::io::ErrorKind;
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    let addresses = tokio::net::lookup_host((host, port)).await.map_err(|e| crate::session::connect_error(host, port, e))?;
+    let mut failed = None;
+    for address in addresses {
+        for local in (512..1024u16).rev() {
+            let (socket, any) = if address.is_ipv4() {
+                (tokio::net::TcpSocket::new_v4()?, SocketAddr::from((Ipv4Addr::UNSPECIFIED, local)))
+            } else {
+                (tokio::net::TcpSocket::new_v6()?, SocketAddr::from((Ipv6Addr::UNSPECIFIED, local)))
+            };
+            match socket.bind(any) {
+                Ok(()) => {}
+                // Every reserved port needs the same privilege; Windows only refuses a few ports.
+                Err(e) if e.kind() == ErrorKind::PermissionDenied && cfg!(unix) => return Ok(None),
+                Err(_) => continue,
+            }
+            match socket.connect(address).await {
+                Ok(tcp) => return Ok(Some(tcp)),
+                // An earlier connection from this port to the server may still be in TIME_WAIT.
+                Err(e) if matches!(e.kind(), ErrorKind::AddrInUse | ErrorKind::AddrNotAvailable) => continue,
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+    }
+    match failed {
+        Some(e) => Err(crate::session::connect_error(host, port, e)),
+        None => Ok(None),
+    }
+}
+
+/// rlogin's control channel: the server sends single bytes as TCP urgent data (RFC 1282).
+/// 0x80 asks for the window size, sent then and on every resize. Flush (0x02) and flow
+/// control (0x10, 0x20) need nothing here, as output is never buffered and input is raw.
+struct RloginControl {
+    window: bool,
+    cols: u16,
+    rows: u16,
+}
+
+const RLOGIN_WINDOW: u8 = 0x80;
+
+impl RloginControl {
+    fn new(cols: u16, rows: u16) -> Self {
+        Self { window: false, cols, rows }
+    }
+
+    /// Reads a pending urgent byte; returns the window size message when the server asked for it.
+    /// Must run before the data after it is read: BSD (macOS) forgets the byte past its mark.
+    fn poll(&mut self, socket: &tokio::net::TcpStream) -> Option<Vec<u8>> {
+        let mut byte = [std::mem::MaybeUninit::new(0u8)];
+        // Errs while there is no urgent byte (EINVAL) or it has not arrived yet (EWOULDBLOCK).
+        let n = socket2::SockRef::from(socket).recv_out_of_band(&mut byte).ok()?;
+        // SAFETY: initialized above, and recv only writes initialized bytes.
+        let byte = unsafe { byte[0].assume_init() };
+        if n == 1 && byte & RLOGIN_WINDOW != 0 && !self.window {
+            self.window = true;
+            return Some(self.window_message());
+        }
+        None
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) -> Option<Vec<u8>> {
+        (self.cols, self.rows) = (cols, rows);
+        self.window.then(|| self.window_message())
+    }
+
+    /// `FF FF 's' 's'`, then rows, columns, x and y pixels, each 16-bit big-endian.
+    fn window_message(&self) -> Vec<u8> {
+        let mut message = vec![0xff, 0xff, b's', b's'];
+        for value in [self.rows, self.cols, 0, 0] {
+            message.extend_from_slice(&value.to_be_bytes());
+        }
+        message
+    }
+}
+
+/// The receiving half. rlogin reads the socket itself, to take urgent data before the rest.
+enum Reader {
+    Stream(tokio::io::ReadHalf<Box<dyn TerminalStream>>),
+    Rlogin(tokio::net::tcp::OwnedReadHalf, RloginControl),
+}
+
+impl Reader {
+    /// Data read into `buf` (`Some(0)` at the end), and a reply the urgent data called for.
+    async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<(Option<usize>, Option<Vec<u8>>)> {
+        let (socket, control) = match self {
+            Reader::Stream(stream) => return Ok((Some(stream.read(buf).await?), None)),
+            Reader::Rlogin(socket, control) => (socket, control),
+        };
+        loop {
+            if control.window {
+                socket.readable().await?;
+            } else {
+                // Urgent data alone does not wake every poller (kqueue on macOS does not), so look
+                // for the window size request now and then until it has come.
+                tokio::select! {
+                    ready = socket.readable() => ready?,
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+                }
+            }
+            let reply = control.poll(socket.as_ref());
+            match socket.try_read(buf) {
+                Ok(n) => return Ok((Some(n), reply)),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if reply.is_some() {
+                        return Ok((None, reply));
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) -> Option<Vec<u8>> {
+        match self {
+            Reader::Rlogin(_, control) => control.resize(cols, rows),
+            Reader::Stream(_) => None,
+        }
+    }
+}
 
 pub(crate) async fn run(params: ConnectParams, commands: mpsc::UnboundedReceiver<SessionCommand>, sink: EventSink) -> anyhow::Result<()> {
     run_with_tls(params, commands, sink, tokio_native_tls::native_tls::TlsConnector::new).await
@@ -257,36 +442,36 @@ async fn run_with_tls(
     tls_connector: impl FnOnce() -> Result<tokio_native_tls::native_tls::TlsConnector, tokio_native_tls::native_tls::Error>,
 ) -> anyhow::Result<()> {
     let telnet = matches!(params.protocol, crate::Protocol::Telnet | crate::Protocol::TelnetTls);
-    let stream = sink
+    let (mut reader, mut writer) = sink
         .connecting(&params, async {
-            let mut tcp = crate::proxy::connect(&params, &sink).await?;
+            if params.protocol == crate::Protocol::Rlogin {
+                let (reader, writer) = rlogin_login(&params, &sink).await?.into_split();
+                return Ok((Reader::Rlogin(reader, RloginControl::new(params.cols, params.rows)), Box::new(writer) as Box<dyn Writer>));
+            }
+            let tcp = crate::proxy::connect(&params, &sink).await?;
             tcp.set_nodelay(true)?;
             if params.protocol == crate::Protocol::TelnetTls {
                 let tls = tls_connector()?;
                 let stream = tokio_native_tls::TlsConnector::from(tls).connect(&params.host, tcp).await?;
-                return Ok(Box::new(stream) as Box<dyn TerminalStream>);
+                return Ok(split(Box::new(stream)));
             }
-            if params.protocol == crate::Protocol::Rlogin {
-                let local = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
-                let remote = if params.username.is_empty() { &local } else { &params.username };
-                anyhow::ensure!(![local.as_str(), remote, &params.term_type].iter().any(|s| s.contains('\0')), "Invalid rlogin field");
-                tcp.write_all(format!("\0{local}\0{remote}\0{}/38400\0", params.term_type).as_bytes()).await?;
-                anyhow::ensure!(tcp.read_u8().await? == 0, "rlogin server rejected login");
-            }
-            Ok(Box::new(tcp) as Box<dyn TerminalStream>)
+            Ok(split(Box::new(tcp)))
         })
         .await?;
     sink.send(SessionEvent::Connected);
 
-    let (mut reader, mut writer) = tokio::io::split(stream);
     let mut codec = TelnetCodec::new(&params.term_type, params.cols, params.rows);
     let mut buf = vec![0u8; 16 * 1024];
     let mut idle = IdleTimer::new(&params.keepalive, telnet, &sink);
 
     loop {
         tokio::select! {
-            n = reader.read(&mut buf) => {
-                let n = n.context(t!("common.receive_error"))?;
+            read = reader.read(&mut buf) => {
+                let (n, reply) = read.context(t!("common.receive_error"))?;
+                if let Some(reply) = reply {
+                    writer.write_all(&reply).await?;
+                }
+                let Some(n) = n else { continue };
                 if n == 0 {
                     return Ok(());
                 }
@@ -307,6 +492,9 @@ async fn run_with_tls(
                 Some(SessionCommand::Resize { cols, rows }) => {
                     if telnet && let Some(naws) = codec.resize(cols, rows) {
                         writer.write_all(&naws).await?;
+                    }
+                    if let Some(window) = reader.resize(cols, rows) {
+                        writer.write_all(&window).await?;
                     }
                 }
                 Some(SessionCommand::SendBreak) => {
@@ -613,13 +801,109 @@ mod tests {
                     handshake.push(tcp.read_u8().await.unwrap());
                 }
                 assert!(handshake.ends_with(b"\0remote\0xterm/38400\0"));
-                tcp.write_all(&[1]).await.unwrap();
+                tcp.write_all(b"\x01rlogind: Permission denied.\r\n").await.unwrap();
             } else {
                 tcp.write_all(b"plaintext login prompt\r\n").await.unwrap();
             }
             drop(tcp);
-            assert!(task.await.unwrap().is_err());
+            let error = task.await.unwrap().unwrap_err().to_string();
+            if protocol == crate::Protocol::Rlogin {
+                assert!(error.contains(": rlogind: Permission denied."), "{error}");
+            }
         }
+    }
+
+    /// Against a real rlogind that trusts this user (`.rhosts`), so no password prompt:
+    /// `RLOGIN_TEST_HOST=host RLOGIN_TEST_USER=user cargo test -p playterm-net real_rlogind -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs an rlogin server"]
+    async fn real_rlogind_follows_window_size() {
+        let mut p = test_params(513);
+        p.protocol = crate::Protocol::Rlogin;
+        p.host = std::env::var("RLOGIN_TEST_HOST").unwrap();
+        p.username = std::env::var("RLOGIN_TEST_USER").unwrap();
+        let (handle, commands, sink) = crate::session::SessionHandle::new(std::sync::Arc::new(|| {}));
+        let task = tokio::spawn(run(p, commands, sink));
+        let output = |wait: u64| {
+            let handle = &handle;
+            async move {
+                let mut text = Vec::new();
+                let end = tokio::time::Instant::now() + std::time::Duration::from_millis(wait);
+                while tokio::time::Instant::now() < end {
+                    match handle.try_recv() {
+                        Some(SessionEvent::Data(bytes)) => text.extend(bytes),
+                        Some(SessionEvent::Closed(reason)) => panic!("closed: {reason:?}"),
+                        Some(_) => {}
+                        None => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+                    }
+                }
+                String::from_utf8_lossy(&text).into_owned()
+            }
+        };
+        eprintln!("login: {:?}", output(2000).await);
+        handle.send(b"stty size\r".to_vec());
+        let first = output(1000).await;
+        assert!(first.contains("24 80"), "{first:?}");
+        handle.resize(100, 30);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        handle.send(b"stty size\r".to_vec());
+        let second = output(1000).await;
+        assert!(second.contains("30 100"), "{second:?}");
+        handle.close();
+        let _ = task.await;
+    }
+
+    #[test]
+    fn rlogin_window_message_layout() {
+        let mut control = RloginControl::new(80, 24);
+        assert_eq!(control.resize(132, 50), None, "not before the server asks");
+        control.window = true;
+        assert_eq!(control.resize(300, 50), Some(vec![0xff, 0xff, b's', b's', 0, 50, 1, 44, 0, 0, 0, 0]));
+    }
+
+    #[tokio::test]
+    async fn rlogin_sends_window_size_once_the_server_asks_out_of_band() {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut p = test_params(listener.local_addr().unwrap().port());
+            p.protocol = crate::Protocol::Rlogin;
+            p.username = "remote".into();
+            let (handle, commands, sink) = crate::session::SessionHandle::new(std::sync::Arc::new(|| {}));
+            let task = tokio::spawn(run(p, commands, sink));
+            let (mut socket, peer) = listener.accept().await.unwrap();
+            // Linux needs root (or CAP_NET_BIND_SERVICE) for it and then uses any port.
+            if !cfg!(target_os = "linux") {
+                assert!((512..1024).contains(&peer.port()), "source port {peer}");
+            }
+            let mut login = Vec::new();
+            while login.iter().filter(|&&b| b == 0).count() < 4 {
+                login.push(socket.read_u8().await.unwrap());
+            }
+            socket.write_u8(0).await.unwrap();
+            assert!(matches!(next_event(&handle).await, SessionEvent::Connected));
+
+            // Before the server asks, a resize sends nothing: the input arrives first.
+            handle.resize(90, 25);
+            handle.send(b"x".to_vec());
+            assert_eq!(socket.read_u8().await.unwrap(), b'x');
+
+            // The request alone, with no output after it, is enough.
+            socket2::SockRef::from(&socket).send_out_of_band(&[RLOGIN_WINDOW]).unwrap();
+            let mut window = [0u8; 12];
+            socket.read_exact(&mut window).await.unwrap();
+            assert_eq!(window, [0xff, 0xff, b's', b's', 0, 25, 0, 90, 0, 0, 0, 0]);
+            socket.write_all(b"$ ").await.unwrap();
+            let SessionEvent::Data(data) = next_event(&handle).await else { panic!("expected terminal output") };
+            assert_eq!(data, b"$ ", "the urgent byte is not terminal output");
+
+            handle.resize(100, 30);
+            socket.read_exact(&mut window).await.unwrap();
+            assert_eq!(window, [0xff, 0xff, b's', b's', 0, 30, 0, 100, 0, 0, 0, 0]);
+            handle.close();
+            task.await.unwrap().unwrap();
+        })
+        .await
+        .unwrap();
     }
     #[tokio::test]
     async fn keepalive_nop_and_text() {
