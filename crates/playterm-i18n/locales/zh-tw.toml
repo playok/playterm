@@ -1003,7 +1003,6 @@ aliases = ["zh-hant"]
 "ssh_auth.cannot_read_the_key_file" = "無法讀取金鑰檔（{arg0}）：{e}"
 "ssh_auth.cannot_read_user_certificate" = "無法讀取使用者憑證：{arg0}"
 "ssh_auth.key_passphrase" = "金鑰密語：{name}"
-"ssh_auth.local_rsa_private_key_signing_is_blocked_because" = "由於 RUSTSEC-2023-0071（{arg0}），已封鎖使用本機 RSA 私密金鑰簽署。請使用非 RSA 金鑰、外部 SSH 代理程式，或在伺服器允許時使用密碼驗證。金鑰檔未被變更。"
 "ssh_auth.other_users_may_read_or_write_the_private" = "其他使用者可能可以讀寫私密金鑰檔（{arg0}）。請使用 chmod 600 限制權限。"
 "ssh_auth.user_certificate_does_not_match_private_key" = "使用者憑證與私密金鑰不符：{arg0}"
 "ssh_auth.wrong_passphrase" = "{name}：金鑰密語錯誤"

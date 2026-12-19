@@ -25,7 +25,7 @@ MPL-2.0은 전역으로 허용하지 않는다. `serialport`와 `option-ext`만 
 
 ## 권고 현황 (2026-12-18)
 
-- [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)(`rsa`)은 `rsa 0.10.0`부터 패치 버전으로 등록됐다. russh 0.66, ironrdp-connector 0.13(sspi 0.24, picky 7)으로 올려 `rsa 0.10.0-rc.18`을 없앴다. [로컬 RSA 파일 서명 차단](security-rsa-223.md)을 풀지는 #223에서 따로 판단한다.
+- [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)(`rsa`)은 `rsa 0.10.0`부터 패치 버전으로 등록됐다. russh 0.66, ironrdp-connector 0.13(sspi 0.24, picky 7)으로 올려 `rsa 0.10.0-rc.18`을 없앴다. 그에 따라 v0.7.0부터 두었던 [로컬 RSA 파일 서명 차단](security-rsa-223.md)도 풀었다(#223).
 - `p521 0.14.0`의 RUSTSEC-2026-0662는 0.14.1로, yanked `serde 1.0.229`·`ecdsa 0.17.0`·`owned_ttf_parser 0.25.1`·`pin-project-lite 0.2.17`은 최신 패치로 갱신했다.
 - `heapless 0.7.17`(winscard → iso7816 경로)의 unsound 권고는 워크스페이스가 직접 쓰지 않는 의존성이라 cargo-deny 기본값(`unsound = "workspace"`)으로는 실패하지 않는다. `cargo audit`에서는 경고로 보인다.
 - 유지보수 종료 경고: `chrono`, `ttf-parser`, `pin-utils`, `atomic-polyfill`, 일부 zbus 의존성.

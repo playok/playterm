@@ -1002,7 +1002,6 @@ aliases = []
 "ssh_auth.cannot_read_the_key_file" = "Не удалось прочитать файл ключа ({arg0}): {e}"
 "ssh_auth.cannot_read_user_certificate" = "Не удалось прочитать сертификат пользователя: {arg0}"
 "ssh_auth.key_passphrase" = "Кодовая фраза ключа: {name}"
-"ssh_auth.local_rsa_private_key_signing_is_blocked_because" = "Локальное подписание закрытым ключом RSA заблокировано из-за RUSTSEC-2023-0071 ({arg0}). Используйте ключ другого типа, внешний агент SSH или пароль, если сервер разрешает. Файл ключа не изменён."
 "ssh_auth.other_users_may_read_or_write_the_private" = "Другие пользователи могут читать или изменять файл закрытого ключа ({arg0}). Ограничьте права командой chmod 600."
 "ssh_auth.user_certificate_does_not_match_private_key" = "Сертификат пользователя не соответствует закрытому ключу: {arg0}"
 "ssh_auth.wrong_passphrase" = "{name}: неверная кодовая фраза"

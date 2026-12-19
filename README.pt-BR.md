@@ -76,7 +76,7 @@ RDP exibe a área de trabalho remota em uma aba, com resolução adaptável, áu
 
 ## Autenticação e arquivos de configuração
 
-Verifique a impressão digital da chave do host SSH na primeira conexão. Uma chave salva que mudou impede a conexão. Ative o encaminhamento do agente SSH (`-A`) e o X11 confiável (`-Y`) somente para servidores confiáveis. A assinatura local com chaves privadas RSA é restrita; consulte a [autenticação em inglês](README.en.md#ssh-authentication-order) e o [registro de mitigação RSA](docs/security-rsa-223.md).
+Verifique a impressão digital da chave do host SSH na primeira conexão. Uma chave salva que mudou impede a conexão. Ative o encaminhamento do agente SSH (`-A`) e o X11 confiável (`-Y`) somente para servidores confiáveis. Consulte a ordem de autenticação na [referência em inglês](README.en.md#ssh-authentication-order).
 
 No Windows, a configuração fica em `%APPDATA%\playterm\config\`. A variável `PLAYTERM_CONFIG_DIR` permite mudar o diretório para uso portátil ou testes isolados.
 
