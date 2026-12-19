@@ -734,6 +734,8 @@ aliases = []
 "dialogs.upload_with_sftp" = "Téléverser avec SFTP"
 "dialogs.zmodem_sends_files_only" = "ZMODEM ne peut envoyer que des fichiers, pas des dossiers."
 "dialogs.zmodem_transfer_in_progress" = "Un transfert ZMODEM est déjà en cours."
+"settings_dialog.links" = "Liens"
+"settings_dialog.only_http_and_https_links_open_in_the_browser" = "Seules les adresses http et https s’ouvrent, dans le navigateur par défaut. Maintenez la touche et pointez un lien pour le voir souligné avec son adresse."
 
 [format]
 "app.broadcast.cannot_run_macro" = "Impossible d’exécuter la macro « {arg0} » : {e}"
@@ -1047,3 +1049,4 @@ aliases = []
 "zmodem.cannot_write" = "Impossible d’écrire {arg0} : {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "Le serveur a demandé une position ({pos}) au-delà de la fin du fichier"
 "dialogs.zmodem_skips_folders" = "ZMODEM ignore {count} dossier(s) et envoie uniquement les fichiers."
+"settings_dialog.key_click_opens_links" = "{key}+clic ouvre les liens"

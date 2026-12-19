@@ -393,6 +393,11 @@ impl Terminal {
         Point::new(Line(row - offset), Column(col.min(self.size.cols - 1)))
     }
 
+    /// The link (OSC 8 or an http(s) URL in the text) at grid `point`, if any.
+    pub fn link_at(&self, point: Point) -> Option<crate::links::Link> {
+        crate::links::link_at(&self.term, point)
+    }
+
     pub fn start_selection(&mut self, ty: SelectionType, point: Point, side: Side) {
         self.term.selection = Some(Selection::new(ty, point, side));
     }

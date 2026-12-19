@@ -160,6 +160,8 @@ pub struct AppSettings {
     /// macOS: Option+key is sent as Meta (ESC and the key), like Alt elsewhere. Off: Option
     /// types the character macOS gives it (é, ©, …).
     pub option_as_meta: bool,
+    /// Ctrl+click (Cmd+click on macOS) opens http(s) links in the terminal in the browser.
+    pub clickable_links: bool,
     /// Named command sequences run in a tab (Tools → Macros), in menu order.
     pub macros: Vec<Macro>,
 }
@@ -291,6 +293,7 @@ impl Default for AppSettings {
             skipped_update: String::new(),
             recent_sites: Vec::new(),
             option_as_meta: true,
+            clickable_links: true,
             macros: Vec::new(),
         }
     }
@@ -385,6 +388,7 @@ mod tests {
             skipped_update: "0.3.0".into(),
             recent_sites: vec!["w1".into()],
             option_as_meta: false,
+            clickable_links: false,
             macros: vec![Macro { name: "점검".into(), script: "show version\n@wait #\nshow ip int brief".into() }],
         };
         s.save(&path).unwrap();
@@ -398,6 +402,7 @@ mod tests {
         std::fs::write(&path, "theme = \"Dracula\"\n").unwrap();
         assert_eq!(AppSettings::load(&path).unwrap().connect_timeout, 15, "older files get the default");
         assert_eq!(AppSettings::load(&path).unwrap().clipboard, ClipboardKeys::default());
+        assert!(AppSettings::load(&path).unwrap().clickable_links, "older files: links open with Ctrl+click");
         assert_eq!(AppSettings::load(&path).unwrap().ui_theme, UiTheme::System, "the system's light or dark by default");
         std::fs::write(&path, "ui_theme = \"dark\"\n").unwrap();
         assert_eq!(AppSettings::load(&path).unwrap().ui_theme, UiTheme::Dark, "a choice made is kept");

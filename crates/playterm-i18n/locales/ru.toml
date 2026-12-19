@@ -733,6 +733,8 @@ aliases = []
 "dialogs.upload_with_sftp" = "Загрузить через SFTP"
 "dialogs.zmodem_sends_files_only" = "ZMODEM может отправлять только файлы, но не папки."
 "dialogs.zmodem_transfer_in_progress" = "Передача ZMODEM уже выполняется."
+"settings_dialog.links" = "Ссылки"
+"settings_dialog.only_http_and_https_links_open_in_the_browser" = "Открываются только адреса http и https, в браузере по умолчанию. Удерживайте клавишу и наведите указатель на ссылку: она подчеркнётся и покажет адрес."
 
 [format]
 "app.broadcast.cannot_run_macro" = "Не удалось выполнить макрос «{arg0}»: {e}"
@@ -1046,3 +1048,4 @@ aliases = []
 "zmodem.cannot_write" = "Не удалось записать {arg0}: {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "Сервер запросил позицию ({pos}) за концом файла"
 "dialogs.zmodem_skips_folders" = "ZMODEM пропустит папок: {count} и отправит только файлы."
+"settings_dialog.key_click_opens_links" = "{key}+щелчок открывает ссылки"

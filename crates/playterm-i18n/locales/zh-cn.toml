@@ -734,6 +734,8 @@ aliases = ["zh-hans", "zh-sg"]
 "dialogs.upload_with_sftp" = "使用 SFTP 上传"
 "dialogs.zmodem_sends_files_only" = "ZMODEM 只能发送文件，不能发送文件夹。"
 "dialogs.zmodem_transfer_in_progress" = "已有一个 ZMODEM 传输正在进行中。"
+"settings_dialog.links" = "链接"
+"settings_dialog.only_http_and_https_links_open_in_the_browser" = "只用默认浏览器打开 http 和 https 地址。按住该键并将指针移到链接上，会显示下划线和地址。"
 
 [format]
 "app.broadcast.cannot_run_macro" = "无法运行宏“{arg0}”：{e}"
@@ -1047,3 +1049,4 @@ aliases = ["zh-hans", "zh-sg"]
 "zmodem.cannot_write" = "无法写入 {arg0}：{e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "服务器请求的位置（{pos}）超出文件末尾"
 "dialogs.zmodem_skips_folders" = "ZMODEM 将跳过 {count} 个文件夹，仅发送文件。"
+"settings_dialog.key_click_opens_links" = "{key}+点击打开链接"

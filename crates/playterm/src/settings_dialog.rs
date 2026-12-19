@@ -118,7 +118,10 @@ impl Section {
                 draft.font_size = d.font_size;
                 draft.theme = d.theme;
             }
-            Section::Terminal => draft.scrollback = d.scrollback,
+            Section::Terminal => {
+                draft.scrollback = d.scrollback;
+                draft.clickable_links = d.clickable_links;
+            }
             Section::Clipboard => {
                 draft.clipboard = d.clipboard;
                 draft.shortcuts = d.shortcuts;
@@ -228,7 +231,10 @@ impl SettingsDialog {
                     self.size_row(ui);
                     self.theme_row(ui);
                 }
-                Section::Terminal => self.scrollback_row(ui),
+                Section::Terminal => {
+                    self.scrollback_row(ui);
+                    self.links_row(ui);
+                }
                 Section::Clipboard => self.clipboard_rows(ui),
                 Section::Connection => {
                     self.timeout_row(ui);
@@ -256,6 +262,15 @@ impl SettingsDialog {
             );
             hint(ui, t!("settings_dialog.past_output_kept_for_each_tab"));
         });
+        ui.end_row();
+    }
+
+    /// Ctrl+click (Cmd+click on macOS) on a link in the terminal (#251).
+    fn links_row(&mut self, ui: &mut egui::Ui) {
+        ui.label(t!("settings_dialog.links"));
+        let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        ui.checkbox(&mut self.draft.clickable_links, tr!("settings_dialog.key_click_opens_links", key = key))
+            .on_hover_text(t!("settings_dialog.only_http_and_https_links_open_in_the_browser"));
         ui.end_row();
     }
 
@@ -653,6 +668,7 @@ mod section_tests {
         let mut s = AppSettings {
             font_size: 22.0,
             scrollback: 1234,
+            clickable_links: false,
             macros: vec![playterm_config::Macro { name: "deploy".into(), script: "ls".into() }],
             recent_sites: vec!["site".into()],
             skipped_update: "9.9.9".into(),
@@ -668,6 +684,7 @@ mod section_tests {
         assert_eq!(s.language, Language::ENGLISH);
         Section::Terminal.reset(&mut s);
         assert_eq!(s.scrollback, AppSettings::default().scrollback);
+        assert!(s.clickable_links, "links back on with the terminal section");
         assert_eq!(s.macros.len(), 1);
     }
 }

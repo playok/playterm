@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32, Event, EventFilter, FontFamily, FontId, ImeEvent, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use playterm_config::ClipboardKeys;
 use playterm_i18n::{t, tr};
-use playterm_term::{Cell, CursorShape, Flags, Point, Rgb, SearchMatch, SelectionType, Side, TermMode};
+use playterm_term::{Cell, CursorShape, Flags, Link, Point, Rgb, SearchMatch, SelectionType, Side, TermMode};
 
 use crate::clip_keys::{self, ClipAction};
 use crate::input::{is_printable_key, key_bytes, paste_bytes};
@@ -22,6 +22,8 @@ pub struct ViewStyle {
     pub recent: Vec<RecentSite>,
     /// Alt (Option on macOS) + key is sent as Meta: ESC and the key.
     pub alt_is_meta: bool,
+    /// Ctrl+click (Cmd+click on macOS) opens the http(s) link under the pointer (#251).
+    pub clickable_links: bool,
 }
 
 /// A recently connected site, as the start screen lists it.
@@ -176,13 +178,28 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, autofocus: bool, style: &V
     // A gesture already in progress keeps its route until the button is released.
     let shift = ui.input(|i| i.modifiers.shift);
     let report = !session.click.dragging && (session.mouse.pressed.is_some() || (mouse::reporting(mode) && !shift && !behind_modal));
-    if report {
+    // With Ctrl (Cmd on macOS) held, a link under the pointer takes the click, before
+    // selection and mouse reporting.
+    let link = hovered_link(ui, session, &response, rect, cell, style.clickable_links && !behind_modal);
+    if let Some(link) = &link {
+        if ui.input(|i| i.pointer.primary_pressed()) {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(&link.uri));
+        }
+    } else if report {
         report_mouse(ui, session, &response, rect, cell, mode);
     } else {
         handle_mouse(ui, session, &response, rect, cell, &style.clipboard);
     }
     if response.hovered() && !behind_modal {
-        ui.ctx().set_cursor_icon(if report { egui::CursorIcon::Default } else { egui::CursorIcon::Text });
+        ui.ctx().set_cursor_icon(match (&link, report) {
+            (Some(_), _) => egui::CursorIcon::PointingHand,
+            (None, true) => egui::CursorIcon::Default,
+            (None, false) => egui::CursorIcon::Text,
+        });
+        if let Some(link) = &link {
+            // The address itself: an OSC 8 link's text can say anything.
+            response.clone().on_hover_text_at_pointer(&link.uri);
+        }
         // Ctrl+wheel (and a touchpad pinch) sizes the font instead of scrolling.
         let (zoom, ctrl) = ui.input(|i| (i.zoom_delta(), i.modifiers.ctrl));
         if ctrl {
@@ -209,7 +226,7 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, autofocus: bool, style: &V
         Some(bar) => bar.visible_matches(&session.terminal),
         None => Vec::new(),
     };
-    paint(ui, session, area, rect, cell, focused, style, &matches);
+    paint(ui, session, area, rect, cell, focused, style, &matches, link.as_ref());
     if session.start_screen && session.state == SessionState::Local {
         output.command = output.command.or(start_screen(ui, rect, style));
     }
@@ -413,6 +430,21 @@ fn handle_mouse(ui: &egui::Ui, session: &mut Session, response: &egui::Response,
         let (point, side) = cell_at(session, rect, cell, clamped);
         session.terminal.update_selection(point, side);
     }
+}
+
+/// The link under the pointer while Ctrl (Cmd on macOS) is held and no gesture is under way.
+fn hovered_link(ui: &egui::Ui, session: &Session, response: &egui::Response, rect: Rect, cell: CellSize, enabled: bool) -> Option<Link> {
+    let (command, pos) = ui.input(|i| (i.modifiers.command, i.pointer.hover_pos()));
+    if !enabled || !command || !response.hovered() || session.click.dragging || session.mouse.pressed.is_some() {
+        return None;
+    }
+    let pos = pos.filter(|p| rect.contains(*p))?;
+    let col = ((pos.x - rect.left()) / cell.w).floor() as usize;
+    let row = ((pos.y - rect.top()) / cell.h).floor() as usize;
+    if col >= session.terminal.cols() || row >= session.terminal.rows() {
+        return None;
+    }
+    session.terminal.link_at(session.terminal.viewport_point(row, col))
 }
 
 /// 0-based viewport cell under a screen position, clamped to the grid.
@@ -893,6 +925,7 @@ fn paint(
     focused: bool,
     style: &ViewStyle,
     matches: &[SearchMatch],
+    link: Option<&Link>,
 ) {
     let painter = ui.painter_at(area);
     let pixels_per_point = ui.ctx().pixels_per_point();
@@ -957,8 +990,10 @@ fn paint(
             frame.glyph(row, col, width, cell_text(cell), fg, bold);
         }
 
-        if cell.flags.intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT) {
-            frame.decorations(row, col, width, cell.flags, fg);
+        // The link under the pointer is underlined, as in a browser.
+        let flags = if link.is_some_and(|l| l.contains(indexed.point)) { cell.flags | Flags::UNDERLINE } else { cell.flags };
+        if flags.intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT) {
+            frame.decorations(row, col, width, flags, fg);
         }
     }
     frame.flush_text();
@@ -1027,6 +1062,7 @@ mod start_screen_tests {
             clipboard: ClipboardKeys::default(),
             recent: vec![RecentSite { id: "a".into(), name: long.into(), protocol: playterm_net::Protocol::Ssh }],
             alt_is_meta: false,
+            clickable_links: true,
         };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, 400.0));
         let mut texts = Vec::new();
@@ -1056,8 +1092,14 @@ mod start_screen_tests {
         let ctx = egui::Context::default();
         let recent =
             (0..4).map(|k| RecentSite { id: k.to_string(), name: format!("site-{k}"), protocol: playterm_net::Protocol::Ssh }).collect();
-        let style =
-            ViewStyle { font_size: 14.0, selection: Color32::BLUE, clipboard: ClipboardKeys::default(), recent, alt_is_meta: false };
+        let style = ViewStyle {
+            font_size: 14.0,
+            selection: Color32::BLUE,
+            clipboard: ClipboardKeys::default(),
+            recent,
+            alt_is_meta: false,
+            clickable_links: true,
+        };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, 220.0));
         for _ in 0..3 {
             let mut out = ctx.run_ui(Default::default(), |ui| {
@@ -1075,8 +1117,14 @@ mod start_screen_tests {
         let ctx = egui::Context::default();
         let recent =
             (0..4).map(|k| RecentSite { id: k.to_string(), name: format!("site-{k}"), protocol: playterm_net::Protocol::Ssh }).collect();
-        let style =
-            ViewStyle { font_size: 14.0, selection: Color32::BLUE, clipboard: ClipboardKeys::default(), recent, alt_is_meta: false };
+        let style = ViewStyle {
+            font_size: 14.0,
+            selection: Color32::BLUE,
+            clipboard: ClipboardKeys::default(),
+            recent,
+            alt_is_meta: false,
+            clickable_links: true,
+        };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, height));
         let mut n = 0;
         for _ in 0..3 {
@@ -1098,5 +1146,83 @@ mod start_screen_tests {
     fn a_low_card_shows_its_scroll_bar() {
         assert_eq!(scroll_bars(600.0), 0, "everything fits a tall card");
         assert!(scroll_bars(220.0) > 0, "a scroll bar in the low card");
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    struct Clicked {
+        opened: Vec<String>,
+        selected: bool,
+        cursor: egui::CursorIcon,
+    }
+
+    /// Points at the URL on the first row with `modifiers` held, then presses the primary button.
+    fn click_url(links: bool, modifiers: egui::Modifiers) -> Clicked {
+        let ctx = egui::Context::default();
+        let setup = crate::session::TermSetup { palette: playterm_term::Palette::default(), scrollback: 100 };
+        let mut session = Session::local(1, 80, 24, &setup);
+        session.start_screen = false;
+        let style = ViewStyle {
+            font_size: 14.0,
+            selection: Color32::BLUE,
+            clipboard: ClipboardKeys::default(),
+            recent: Vec::new(),
+            alt_is_meta: false,
+            clickable_links: links,
+        };
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
+        let frame = |events: Vec<Event>, session: &mut Session| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                show(ui, session, true, &style);
+            });
+            out.textures_delta.clear();
+            out.platform_output
+        };
+        frame(vec![Event::ModifiersChanged(modifiers)], &mut session);
+        session.terminal.feed(b"\x1b[2J\x1b[Hsee https://example.com/x now");
+        let cell = cell_size(&ctx, style.font_size);
+        // Column 6 of the first row, in the grid that sits inside the padding.
+        let pos = Pos2::new(PADDING + 6.5 * cell.w, PADDING + 0.5 * cell.h);
+        frame(vec![Event::PointerMoved(pos)], &mut session);
+        let hover = frame(Vec::new(), &mut session);
+        let press = frame(vec![Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers }], &mut session);
+        frame(vec![Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers }], &mut session);
+        let opened = press
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                _ => None,
+            })
+            .collect();
+        Clicked { opened, selected: session.click.last.is_some(), cursor: hover.cursor_icon }
+    }
+
+    #[test]
+    fn command_click_opens_the_link() {
+        let c = click_url(true, egui::Modifiers::COMMAND);
+        assert_eq!(c.opened, ["https://example.com/x"]);
+        assert_eq!(c.cursor, egui::CursorIcon::PointingHand);
+        assert!(!c.selected, "the click went to the link, not to a selection");
+    }
+
+    #[test]
+    fn a_plain_click_still_selects() {
+        let c = click_url(true, egui::Modifiers::NONE);
+        assert!(c.opened.is_empty());
+        assert_eq!(c.cursor, egui::CursorIcon::Text);
+        assert!(c.selected);
+    }
+
+    #[test]
+    fn links_can_be_turned_off() {
+        let c = click_url(false, egui::Modifiers::COMMAND);
+        assert!(c.opened.is_empty());
+        assert_ne!(c.cursor, egui::CursorIcon::PointingHand);
+        assert!(c.selected);
     }
 }

@@ -734,6 +734,8 @@ aliases = ["zh-hant"]
 "dialogs.upload_with_sftp" = "使用 SFTP 上傳"
 "dialogs.zmodem_sends_files_only" = "ZMODEM 僅能傳送檔案，無法傳送資料夾。"
 "dialogs.zmodem_transfer_in_progress" = "已有 ZMODEM 傳輸正在進行中。"
+"settings_dialog.links" = "連結"
+"settings_dialog.only_http_and_https_links_open_in_the_browser" = "只用預設瀏覽器開啟 http 和 https 位址。按住該鍵並將指標移到連結上，會顯示底線和位址。"
 
 [format]
 "app.broadcast.cannot_run_macro" = "無法執行巨集「{arg0}」：{e}"
@@ -1047,3 +1049,4 @@ aliases = ["zh-hant"]
 "zmodem.cannot_write" = "無法寫入 {arg0}：{e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "伺服器要求的位置（{pos}）超出檔案結尾"
 "dialogs.zmodem_skips_folders" = "ZMODEM 會略過 {count} 個資料夾，僅傳送檔案。"
+"settings_dialog.key_click_opens_links" = "{key}+按一下開啟連結"
