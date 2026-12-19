@@ -734,6 +734,8 @@ aliases = []
 "dialogs.upload_with_sftp" = "Téléverser avec SFTP"
 "dialogs.zmodem_sends_files_only" = "ZMODEM ne peut envoyer que des fichiers, pas des dossiers."
 "dialogs.zmodem_transfer_in_progress" = "Un transfert ZMODEM est déjà en cours."
+"settings_dialog.links" = "Liens"
+"settings_dialog.only_http_and_https_links_open_in_the_browser" = "Seules les adresses http et https s’ouvrent, dans le navigateur par défaut. Maintenez la touche et pointez un lien pour le voir souligné avec son adresse."
 
 "settings_dialog.auto_reconnect" = "Reconnexion automatique"
 "settings_dialog.reconnect_when_a_connection_drops" = "Se reconnecter si la connexion tombe"
@@ -1056,3 +1058,4 @@ aliases = []
 "dialogs.zmodem_skips_folders" = "ZMODEM ignore {count} dossier(s) et envoie uniquement les fichiers."
 "session.auto_reconnect_waiting" = "Reconnexion dans {secs} s (essai {n} sur {max}) · appuyez sur une touche pour arrêter"
 "session.auto_reconnect_gave_up" = "Reconnexion abandonnée après {n} essais"
+"settings_dialog.key_click_opens_links" = "{key}+clic ouvre les liens"
