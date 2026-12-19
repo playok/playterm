@@ -236,8 +236,14 @@ type Hops = Vec<client::Handle<ClientHandler>>;
 /// A connection being made: the session and the jump hosts it goes through.
 type Connecting<'a> = Pin<Box<dyn Future<Output = anyhow::Result<(client::Handle<ClientHandler>, Hops)>> + Send + 'a>>;
 
+/// russh's defaults, which already put the post-quantum hybrid `mlkem768x25519-sha256` (OpenSSH
+/// 10's default) first, plus the NIST-curve ML-KEM hybrids right after it, for servers that only
+/// allow those (FIPS-minded configurations). Classical key exchanges follow, for older servers.
 fn algorithm_preferences(legacy: bool) -> russh::Preferred {
     let mut preferred = russh::Preferred::default();
+    let kex = preferred.kex.to_mut();
+    let at = kex.iter().position(|k| *k == russh::kex::MLKEM768X25519_SHA256).map_or(0, |i| i + 1);
+    kex.splice(at..at, [russh::kex::MLKEM768NISTP256_SHA256, russh::kex::MLKEM1024NISTP384_SHA384]);
     if legacy {
         preferred.kex.to_mut().extend([russh::kex::DH_G14_SHA1, russh::kex::DH_G1_SHA1]);
         preferred.cipher.to_mut().extend([russh::cipher::AES_128_CBC, russh::cipher::AES_192_CBC, russh::cipher::AES_256_CBC]);
@@ -464,6 +470,16 @@ mod tests {
         assert!(legacy.kex.starts_with(&safe.kex));
         assert!(legacy.cipher.starts_with(&safe.cipher));
         assert!(legacy.mac.starts_with(&safe.mac));
+    }
+
+    #[test]
+    fn post_quantum_key_exchanges_come_first() {
+        let kex = super::algorithm_preferences(false).kex;
+        assert_eq!(
+            kex[..3],
+            [russh::kex::MLKEM768X25519_SHA256, russh::kex::MLKEM768NISTP256_SHA256, russh::kex::MLKEM1024NISTP384_SHA384]
+        );
+        assert!(kex.contains(&russh::kex::CURVE25519), "classical servers still connect");
     }
     use super::*;
     use russh::keys::EcdsaCurve;
