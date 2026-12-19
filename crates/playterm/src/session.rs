@@ -46,6 +46,45 @@ pub enum SessionState {
     Closed,
 }
 
+/// Automatic reconnection of a tab whose connection dropped (#251). `tries` counts the
+/// reconnection attempts made since the connection was last up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Retry {
+    Off,
+    /// The user ended or cancelled the connection: when it closes, it stays closed.
+    Never,
+    /// The connection dropped; the app decides (see [`Session::auto_reconnect`]).
+    Dropped {
+        tries: u32,
+    },
+    /// The next try starts at `at`; a key pressed in the tab stops it.
+    Waiting {
+        tries: u32,
+        at: Instant,
+    },
+    /// Try number `tries` is connecting.
+    Trying {
+        tries: u32,
+    },
+}
+
+/// What [`Session::auto_reconnect`] asks the app for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryStep {
+    Idle,
+    /// Look again at this time.
+    Wait(Instant),
+    /// Reconnect the tab now.
+    Now,
+}
+
+/// The wait before reconnection try `tries + 1`: short at first, for a blip, then longer, so a
+/// server that is down for a while is not hammered.
+pub fn retry_delay(tries: u32) -> Duration {
+    const SECS: [u64; 6] = [3, 5, 10, 20, 30, 60];
+    Duration::from_secs(SECS[(tries as usize).min(SECS.len() - 1)])
+}
+
 /// An authentication prompt waiting for the user, with the answers typed so far.
 pub struct PendingAuth {
     pub prompt: AuthPrompt,
@@ -297,6 +336,8 @@ pub struct Session {
     upload_question: bool,
     /// `ping` running at the prompt (until it ends or Ctrl+C).
     ping: Option<PingRun>,
+    /// Automatic reconnection after the connection dropped.
+    retry: Retry,
 }
 
 impl Session {
@@ -373,6 +414,7 @@ impl Session {
             after_connect_pending: false,
             upload_question: false,
             ping: None,
+            retry: Retry::Off,
         }
     }
 
@@ -605,6 +647,91 @@ impl Session {
         self.after_connect_pending = self.after_connect.is_some();
         self.rx_bytes = 0;
         self.tx_bytes = 0;
+        // A reconnect of the user's own starts over; an automatic one goes on counting.
+        if !matches!(self.retry, Retry::Trying { .. }) {
+            self.retry = Retry::Off;
+        }
+    }
+
+    /// Moves the automatic reconnection of a dropped connection along: `attempts` is the
+    /// most tries the settings allow, `None` when it is off. Reports what the app has to do.
+    pub fn auto_reconnect(&mut self, attempts: Option<u32>, now: Instant) -> RetryStep {
+        match (self.retry, attempts) {
+            (Retry::Dropped { tries } | Retry::Waiting { tries, .. }, Some(max)) if tries >= max => {
+                self.retry = Retry::Off;
+                if tries > 0 {
+                    self.retry_line(&tr!("session.auto_reconnect_gave_up", n = tries));
+                }
+                RetryStep::Idle
+            }
+            (Retry::Dropped { tries }, Some(max)) => {
+                let wait = retry_delay(tries);
+                self.retry = Retry::Waiting { tries, at: now + wait };
+                self.retry_line(&tr!("session.auto_reconnect_waiting", max = max, n = tries + 1, secs = wait.as_secs()));
+                RetryStep::Wait(now + wait)
+            }
+            (Retry::Waiting { tries, at }, Some(_)) if now >= at => {
+                self.retry = Retry::Trying { tries: tries + 1 };
+                RetryStep::Now
+            }
+            (Retry::Waiting { at, .. }, Some(_)) => RetryStep::Wait(at),
+            // Turned off in the settings meanwhile.
+            (Retry::Dropped { .. } | Retry::Waiting { .. }, None) => {
+                self.retry = Retry::Off;
+                RetryStep::Idle
+            }
+            _ => RetryStep::Idle,
+        }
+    }
+
+    /// The connection ended; `reason` is the error, if it ended with one.
+    fn closed(&mut self, reason: Option<String>) {
+        if self.end_zmodem() {
+            self.notice(t!("session.the_connection_closed_the_zmodem_transfer_stopped"), "31");
+        }
+        // Only a connection that was up and ended with an error is tried again
+        // (not a logout, not a site that never answered), and so are the
+        // failed tries after it.
+        let was_up = self.connected_since.is_some();
+        self.retry = match self.retry {
+            Retry::Trying { tries } if reason.is_some() => Retry::Dropped { tries },
+            Retry::Off if reason.is_some() && was_up => Retry::Dropped { tries: 0 },
+            _ => Retry::Off,
+        };
+        self.state = SessionState::Closed;
+        self.connected_since = None;
+        self.rdp.reset();
+        self.save_on_login = None;
+        self.host_key = None;
+        self.auth = None;
+        self.forget_sftp();
+        self.terminal.reset_modes();
+        match reason {
+            Some(reason) => self.notice(&tr!("session.disconnected", reason = reason), "31"),
+            None => self.notice(t!("session.disconnected_2"), "90"),
+        }
+        self.terminal.feed_local(t!("session.reconnect_hint"));
+        self.prompt();
+    }
+
+    /// Whether an automatic reconnection is waiting for its time.
+    pub fn reconnect_pending(&self) -> bool {
+        matches!(self.retry, Retry::Dropped { .. } | Retry::Waiting { .. })
+    }
+
+    /// Stops a waiting automatic reconnection (a key was pressed in the tab).
+    fn stop_retry(&mut self) {
+        if self.reconnect_pending() {
+            self.retry = Retry::Off;
+            self.retry_line(t!("session.auto_reconnect_stopped"));
+        }
+    }
+
+    /// A gray line above the prompt of a closed tab.
+    fn retry_line(&mut self, text: &str) {
+        self.leave_prompt();
+        self.terminal.feed_local(&format!("\x1b[90m{}\x1b[0m\r\n", printable(text)));
+        self.prompt();
     }
 
     /// Whether this tab's site saves its password but the tab has none (the saved passwords
@@ -767,14 +894,22 @@ impl Session {
                 SessionEvent::Connected => {
                     self.state = SessionState::Connected;
                     self.connected_since = Some(Instant::now());
+                    if self.retry != Retry::Never {
+                        self.retry = Retry::Off;
+                    }
                 }
                 SessionEvent::Data(bytes) => {
                     self.rx_bytes += bytes.len() as u64;
                     self.output(&bytes);
                 }
                 SessionEvent::Notice(text) => self.notice(&text, "33"),
-                SessionEvent::HostKeyCheck(check) => self.host_key = Some(check),
+                SessionEvent::HostKeyCheck(check) => {
+                    // A question for the user: no more tries by themselves.
+                    self.retry = Retry::Off;
+                    self.host_key = Some(check);
+                }
                 SessionEvent::AuthPrompt(prompt) => {
+                    self.retry = Retry::Off;
                     let answers = (0..prompt.fields.len()).map(|_| Zeroizing::new(String::new())).collect();
                     let user = prompt.user.clone().unwrap_or_default();
                     // Ticked already when it was ticked at the last (wrong) try, or when the site
@@ -810,25 +945,7 @@ impl Session {
                         }
                     }
                 }
-                SessionEvent::Closed(reason) => {
-                    if self.end_zmodem() {
-                        self.notice(t!("session.the_connection_closed_the_zmodem_transfer_stopped"), "31");
-                    }
-                    self.state = SessionState::Closed;
-                    self.connected_since = None;
-                    self.rdp.reset();
-                    self.save_on_login = None;
-                    self.host_key = None;
-                    self.auth = None;
-                    self.forget_sftp();
-                    self.terminal.reset_modes();
-                    match reason {
-                        Some(reason) => self.notice(&tr!("session.disconnected", reason = reason), "31"),
-                        None => self.notice(t!("session.disconnected_2"), "90"),
-                    }
-                    self.terminal.feed_local(t!("session.reconnect_hint"));
-                    self.prompt();
-                }
+                SessionEvent::Closed(reason) => self.closed(reason),
             }
         }
 
@@ -1535,6 +1652,7 @@ impl Session {
         if !self.requests.is_empty() || self.ping.is_some() {
             return;
         }
+        self.stop_retry();
         self.terminal.scroll_to_bottom();
         self.terminal.clear_selection();
         self.console.set_width(self.terminal.cols());
@@ -1562,6 +1680,7 @@ impl Session {
         if !self.requests.is_empty() {
             return;
         }
+        self.stop_retry();
         self.terminal.scroll_to_bottom();
         self.terminal.clear_selection();
         self.console.set_width(self.terminal.cols());
@@ -1765,6 +1884,8 @@ impl Session {
     pub fn close(&mut self) {
         if let Some(remote) = &self.remote {
             remote.handle.close();
+            // Ended on purpose: not reconnected by itself.
+            self.retry = Retry::Never;
         }
         // A question the connection was waiting on goes with it (the connecting stops).
         self.host_key = None;
@@ -1878,6 +1999,88 @@ mod tests {
         session.sftp_error = Some("SFTP subsystem refused".into());
         session.reconnect(&net, std::sync::Arc::new(|| {}));
         assert_eq!(session.sftp_error(), None, "the new connection may try again");
+    }
+
+    /// A connection that was up and dropped with an error is tried again by itself, after
+    /// longer and longer waits, until the tries run out (#251).
+    #[test]
+    fn a_dropped_connection_is_tried_again_until_the_tries_run_out() {
+        playterm_i18n::set_language(playterm_i18n::Language::KOREAN);
+        let (mut session, _net, _lines) = device_tab(Duration::ZERO, None, None);
+        assert_eq!(session.auto_reconnect(Some(2), Instant::now()), RetryStep::Idle, "nothing to do while connected");
+
+        session.closed(Some("connection reset".into()));
+        assert!(session.reconnect_pending());
+        let t0 = Instant::now();
+        assert_eq!(session.auto_reconnect(Some(2), t0), RetryStep::Wait(t0 + retry_delay(0)));
+        let waiting = tr!("session.auto_reconnect_waiting", max = 2, n = 1, secs = 3);
+        assert!(shows(&mut session, &waiting), "{}", screen_text(&mut session));
+        assert_eq!(session.auto_reconnect(Some(2), t0 + Duration::from_secs(1)), RetryStep::Wait(t0 + retry_delay(0)));
+        assert_eq!(session.auto_reconnect(Some(2), t0 + retry_delay(0)), RetryStep::Now);
+        assert_eq!(session.retry, Retry::Trying { tries: 1 });
+
+        // The try fails before the connection is up: the next one waits longer.
+        session.closed(Some("connection refused".into()));
+        let t1 = Instant::now();
+        assert_eq!(session.auto_reconnect(Some(2), t1), RetryStep::Wait(t1 + retry_delay(1)));
+        assert!(retry_delay(1) > retry_delay(0));
+        assert_eq!(session.auto_reconnect(Some(2), t1 + retry_delay(1)), RetryStep::Now);
+
+        // The last one fails too: it gives up and says so.
+        session.closed(Some("connection refused".into()));
+        assert_eq!(session.auto_reconnect(Some(2), Instant::now()), RetryStep::Idle);
+        assert!(!session.reconnect_pending());
+        let gave_up = tr!("session.auto_reconnect_gave_up", n = 2);
+        assert!(shows(&mut session, &gave_up), "{}", screen_text(&mut session));
+    }
+
+    #[test]
+    fn retry_waits_grow_and_stop_growing() {
+        let waits: Vec<u64> = (0..8).map(|t| retry_delay(t).as_secs()).collect();
+        assert_eq!(waits, [3, 5, 10, 20, 30, 60, 60, 60]);
+    }
+
+    /// A logout, a connection the user ended and a site that never answered are not tried
+    /// again; neither is anything when the setting is off.
+    #[test]
+    fn only_dropped_connections_are_tried_again() {
+        let (mut session, _net, _lines) = device_tab(Duration::ZERO, None, None);
+        session.closed(None);
+        assert!(!session.reconnect_pending(), "a logout (exit) ends the connection on purpose");
+
+        let (mut session, _net, _lines) = device_tab(Duration::ZERO, None, None);
+        session.close();
+        session.closed(Some("connection reset".into()));
+        assert!(!session.reconnect_pending(), "disconnected by the user");
+
+        let (mut session, _net, _lines) = device_tab(Duration::ZERO, None, None);
+        session.connected_since = None;
+        session.closed(Some("connection refused".into()));
+        assert!(!session.reconnect_pending(), "never connected: a wrong address is not tried over and over");
+
+        let (mut session, _net, _lines) = device_tab(Duration::ZERO, None, None);
+        session.closed(Some("connection reset".into()));
+        assert_eq!(session.auto_reconnect(None, Instant::now()), RetryStep::Idle, "setting off");
+        assert!(!session.reconnect_pending());
+    }
+
+    /// A key pressed in the tab while it waits stops the reconnection; a reconnect of the
+    /// user's own starts the count over.
+    #[test]
+    fn a_key_stops_a_waiting_reconnect() {
+        playterm_i18n::set_language(playterm_i18n::Language::KOREAN);
+        let (mut session, net, _lines) = device_tab(Duration::ZERO, None, None);
+        session.closed(Some("connection reset".into()));
+        assert!(matches!(session.auto_reconnect(Some(5), Instant::now()), RetryStep::Wait(_)));
+        session.send_bytes(b"x".to_vec());
+        assert!(!session.reconnect_pending());
+        assert!(shows(&mut session, t!("session.auto_reconnect_stopped")), "{}", screen_text(&mut session));
+        assert_eq!(session.auto_reconnect(Some(5), Instant::now() + Duration::from_secs(120)), RetryStep::Idle);
+
+        session.closed(Some("connection reset".into()));
+        session.retry = Retry::Waiting { tries: 3, at: Instant::now() };
+        session.reconnect(&net, std::sync::Arc::new(|| {}));
+        assert_eq!(session.retry, Retry::Off, "the user's own reconnect");
     }
 
     #[test]

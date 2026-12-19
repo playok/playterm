@@ -324,6 +324,15 @@ impl server::Handler for TestServer {
         if !self.shells.lock().unwrap().contains(&channel) {
             return Ok(());
         }
+        // The shell ends (exit 0), or the server goes away without ending it.
+        if data == b"exit" {
+            session.exit_status_request(channel, 0)?;
+            session.eof(channel)?;
+            return session.close(channel);
+        }
+        if data == b"drop" {
+            return session.disconnect(russh::Disconnect::ByApplication, "going away", "en");
+        }
         if data == b"probe-agent" {
             probe_agent(session.handle(), self.agent_events.clone());
             return Ok(());
@@ -419,7 +428,7 @@ fn user_certificate(ca: &PrivateKey, key: &PrivateKey, user: &str, expired: bool
 }
 
 #[test]
-fn user_certificate_files_authenticate_and_preserve_otp_and_rsa_policy() {
+fn user_certificate_files_authenticate_with_any_key_type_and_preserve_otp() {
     let key = random_key(Algorithm::Ed25519);
     let ca = random_key(Algorithm::Ed25519);
     let fx = Fixture::new("user-certificate", &[]);
@@ -462,8 +471,9 @@ fn user_certificate_files_authenticate_and_preserve_otp_and_rsa_policy() {
         password: Some("secret".into()),
         ..fx.params()
     });
+    // An RSA key signs its certificate too (#223); the password is not needed.
     expect_connected(&h);
-    assert_eq!(fx.auth_calls.lock().unwrap().as_slice(), ["password"]);
+    assert_eq!(fx.auth_calls.lock().unwrap().as_slice(), ["certificate"]);
 }
 
 #[test]
@@ -864,6 +874,28 @@ fn legacy_algorithms_require_site_opt_in_and_exchange_data() {
     }
 }
 
+#[test]
+fn post_quantum_key_exchanges_connect_by_default() {
+    use std::borrow::Cow;
+    for (name, kex) in [
+        ("pq-mlkem768x25519", russh::kex::MLKEM768X25519_SHA256),
+        ("pq-mlkem768nistp256", russh::kex::MLKEM768NISTP256_SHA256),
+        ("pq-mlkem1024nistp384", russh::kex::MLKEM1024NISTP384_SHA384),
+    ] {
+        // A server that allows nothing else: connecting proves the client offers it.
+        let preferred = russh::Preferred { kex: Cow::Owned(vec![kex, russh::kex::EXTENSION_SUPPORT_AS_SERVER]), ..Default::default() };
+        let fx = Fixture::with_preferences(name, &[], None, random_key(Algorithm::Ed25519), Vec::new(), preferred);
+        fx.trust_host();
+        let mut params = fx.params();
+        params.password = Some("secret".into());
+        let h = fx.connect(params);
+        assert!(matches!(skip_notices(&h), SessionEvent::Connected), "{name}");
+        h.send(b"pq-echo\r\n".to_vec());
+        assert!(read_until(&h, "pq-echo").contains("pq-echo"));
+        h.close();
+    }
+}
+
 fn next_event(h: &SessionHandle) -> SessionEvent {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -1035,6 +1067,29 @@ fn first_connect_asks_for_host_key_then_runs_shell() {
     assert!(known_hosts::check_known_hosts_path("127.0.0.1", fx.port, fx.host_key.public_key(), &fx.known_hosts).unwrap());
     let h = fx.connect(ConnectParams { password: Some("secret".into()), ..fx.params() });
     expect_connected(&h);
+}
+
+/// Logging out ends the session without an error; the server going away without the shell
+/// ending is an error, which the app reconnects after (#251).
+#[test]
+fn a_logout_is_not_an_error_but_a_lost_connection_is() {
+    let fx = Fixture::new("lost", &[]);
+    fx.trust_host();
+    let h = fx.connect(ConnectParams { password: Some("secret".into()), ..fx.params() });
+    expect_connected(&h);
+    h.send(b"exit".to_vec());
+    assert!(matches!(skip_notices(&h), SessionEvent::Closed(None)));
+
+    let h = fx.connect(ConnectParams { password: Some("secret".into()), ..fx.params() });
+    expect_connected(&h);
+    h.send(b"drop".to_vec());
+    loop {
+        match skip_notices(&h) {
+            SessionEvent::Data(_) => {}
+            SessionEvent::Closed(Some(_)) => break,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -1219,15 +1274,16 @@ fn key_files_authenticate_without_prompts() {
     expect_connected(&h);
 }
 
+// rsa 0.10.0 is the RustSec-patched release for RUSTSEC-2023-0071, so local RSA key files
+// sign like any other key again (#223).
 #[test]
-fn local_rsa_files_are_blocked_by_algorithm_before_explicit_or_default_authentication() {
+fn local_rsa_files_sign_like_other_keys_explicitly_and_by_default() {
     let rsa = rsa_key();
-    let ed = random_key(Algorithm::Ed25519);
     let wrong = random_key(Algorithm::Ed25519);
-    let fx = Fixture::new("rsa-file-policy", &[&rsa, &ed]);
+    let fx = Fixture::new("rsa-file-policy", &[&rsa]);
     fx.trust_host();
     let wrong_path = fx.write_key("unaccepted-ed", &wrong);
-    for name in ["id_rsa", "id_ed25519", "arbitrary-name"] {
+    for name in ["id_rsa", "arbitrary-name"] {
         let path = fx.write_key(name, &rsa);
         let before = std::fs::read(&path).unwrap();
         for explicit in [true, false] {
@@ -1237,39 +1293,18 @@ fn local_rsa_files_are_blocked_by_algorithm_before_explicit_or_default_authentic
                 default_identity_files: vec![path.clone()],
                 ..fx.params()
             });
-            let mut warned = false;
-            loop {
-                match next_event(&handle) {
-                    SessionEvent::Notice(text) => warned |= text.contains("RUSTSEC-2023-0071"),
-                    SessionEvent::AuthPrompt(prompt) => {
-                        assert!(warned);
-                        assert!(prompt.account_password);
-                        let expected = if explicit { 0 } else { 1 };
-                        assert_eq!(
-                            fx.auth_calls.lock().unwrap().iter().filter(|call| call.starts_with("publickey")).count(),
-                            expected,
-                            "no RSA signature reaches the server"
-                        );
-                        prompt.answer(Some(vec!["secret".into()]));
-                        break;
-                    }
-                    other => panic!("RSA file must be skipped before signing: {other:?}"),
-                }
-            }
             expect_connected(&handle);
+            let calls = fx.auth_calls.lock().unwrap().clone();
+            assert!(!calls.iter().any(|call| call == "password"), "no password fallback: {calls:?}");
+            assert_eq!(calls.iter().filter(|call| call.starts_with("publickey")).count(), if explicit { 1 } else { 2 });
             handle.close();
-            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert_eq!(std::fs::read(&path).unwrap(), before, "the key file is not changed");
         }
     }
-    // A non-RSA key named id_rsa is still allowed.
-    let path = fx.write_key("id_rsa", &ed);
-    let handle = fx.connect(ConnectParams { identity_file: Some(path), ..fx.params() });
-    expect_connected(&handle);
-    handle.close();
 }
 
 #[test]
-fn partial_success_does_not_fall_back_to_a_local_rsa_signature() {
+fn partial_success_continues_with_a_local_rsa_key() {
     let ed = random_key(Algorithm::Ed25519);
     let rsa = rsa_key();
     let fx = Fixture::new("rsa-partial-policy", &[&ed, &rsa]);
@@ -1278,24 +1313,28 @@ fn partial_success_does_not_fall_back_to_a_local_rsa_signature() {
     let rsa_path = fx.write_key("id_rsa", &rsa);
     let options =
         ConnectParams { username: "twokeys".into(), identity_file: Some(ed_path), default_identity_files: vec![rsa_path], ..fx.params() };
-    // A new attempt and a reconnect both preserve the policy and partial-success state.
+    // A new attempt and a reconnect both keep the partial-success state.
     for _ in 0..2 {
         fx.auth_calls.lock().unwrap().clear();
         let handle = fx.connect(options.clone());
-        assert!(matches!(skip_notices(&handle), SessionEvent::Closed(Some(_))));
+        expect_connected(&handle);
         assert_eq!(
             fx.auth_calls.lock().unwrap().as_slice(),
-            [format!("publickey:{}", ed.public_key().fingerprint(russh::keys::HashAlg::Sha256))]
+            [
+                format!("publickey:{}", ed.public_key().fingerprint(russh::keys::HashAlg::Sha256)),
+                format!("publickey:{}", rsa.public_key().fingerprint(russh::keys::HashAlg::Sha256)),
+            ]
         );
+        handle.close();
     }
 }
 
 #[test]
-fn rsa_agent_paths_keep_local_file_policy() {
+fn a_failed_agent_falls_back_to_the_rsa_key_file() {
     // Do not consult the developer's real SSH_AUTH_SOCK after a test agent fails.
     if std::env::var_os("PLAYTERM_RSA_AGENT_WORKER").is_none() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "rsa_agent_paths_keep_local_file_policy", "--nocapture"])
+            .args(["--exact", "a_failed_agent_falls_back_to_the_rsa_key_file", "--nocapture"])
             .env("PLAYTERM_RSA_AGENT_WORKER", "1")
             .env_remove("SSH_AUTH_SOCK")
             .status()
@@ -1335,25 +1374,17 @@ fn rsa_agent_paths_keep_local_file_policy() {
             agent_pipe: Some(pipe),
             ..fx.params()
         });
-        if mode == "accept" {
-            expect_connected(&handle);
-            assert_eq!(fx.auth_calls.lock().unwrap().as_slice(), ["publickey"]);
-        } else {
-            let prompt = expect_prompt(&handle);
-            assert!(prompt.account_password);
-            assert_eq!(
-                fx.auth_calls.lock().unwrap().iter().filter(|call| call.starts_with("publickey")).count(),
-                usize::from(mode == "wrong")
-            );
-            prompt.answer(Some(vec!["secret".into()]));
-            expect_connected(&handle);
-        }
+        expect_connected(&handle);
+        let calls = fx.auth_calls.lock().unwrap().clone();
+        assert!(!calls.iter().any(|call| call == "password"), "{mode}: {calls:?}");
+        // The agent's own RSA key is the file's key: once offered, the file does not repeat it.
+        assert!(calls.iter().all(|call| call == "publickey"), "{mode}: {calls:?}");
         handle.close();
     }
 }
 
 #[test]
-fn rsa_file_policy_applies_to_both_jump_and_target() {
+fn rsa_key_files_work_on_both_jump_and_target() {
     let rsa = rsa_key();
     let ed = random_key(Algorithm::Ed25519);
     let fx = Fixture::new("rsa-jump-policy", &[&rsa, &ed]);
@@ -1369,21 +1400,14 @@ fn rsa_file_policy_applies_to_both_jump_and_target() {
             ..fx.params()
         };
         let handle = fx.connect(target);
-        let prompt = expect_prompt(&handle);
-        assert!(prompt.account_password);
-        assert_eq!(fx.auth_calls.lock().unwrap().iter().filter(|call| call.starts_with("publickey")).count(), usize::from(!rsa_on_jump));
-        prompt.answer(Some(vec!["secret".into()]));
         expect_connected(&handle);
-        assert_eq!(
-            fx.auth_calls.lock().unwrap().iter().filter(|call| call.starts_with("publickey") || call.as_str() == "password").count(),
-            2
-        );
+        assert_eq!(fx.auth_calls.lock().unwrap().as_slice(), ["publickey", "publickey"]);
         handle.close();
     }
 }
 
 #[test]
-fn encrypted_rsa_is_refused_after_decryption_without_signing() {
+fn an_encrypted_rsa_key_signs_after_its_passphrase() {
     let rsa = rsa_key();
     let fx = Fixture::new("rsa-encrypted-policy", &[&rsa]);
     fx.trust_host();
@@ -1394,11 +1418,8 @@ fn encrypted_rsa_is_refused_after_decryption_without_signing() {
     let passphrase = expect_prompt(&handle);
     assert!(!passphrase.account_password);
     passphrase.answer(Some(vec!["test-passphrase".into()]));
-    let password = expect_prompt(&handle);
-    assert!(password.account_password);
-    assert!(!fx.auth_calls.lock().unwrap().iter().any(|call| call.starts_with("publickey")));
-    password.answer(None);
-    assert!(matches!(skip_notices(&handle), SessionEvent::Closed(Some(_))));
+    expect_connected(&handle);
+    assert_eq!(fx.auth_calls.lock().unwrap().as_slice(), ["publickey"]);
 }
 
 #[test]

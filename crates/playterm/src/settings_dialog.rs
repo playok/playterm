@@ -129,6 +129,8 @@ impl Section {
             }
             Section::Connection => {
                 draft.connect_timeout = d.connect_timeout;
+                draft.auto_reconnect = d.auto_reconnect;
+                draft.reconnect_attempts = d.reconnect_attempts;
                 draft.confirm_close = d.confirm_close;
                 draft.prevent_sleep = d.prevent_sleep;
             }
@@ -455,6 +457,22 @@ impl SettingsDialog {
                     arg1 = AppSettings::MAX_CONNECT_TIMEOUT
                 ),
             );
+        });
+        ui.end_row();
+
+        ui.label(t!("settings_dialog.auto_reconnect"));
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.draft.auto_reconnect, t!("settings_dialog.reconnect_when_a_connection_drops"))
+                .on_hover_text(t!("settings_dialog.auto_reconnect_explained"));
+            ui.add_enabled(
+                self.draft.auto_reconnect,
+                egui::DragValue::new(&mut self.draft.reconnect_attempts)
+                    .range(AppSettings::MIN_RECONNECT_ATTEMPTS..=AppSettings::MAX_RECONNECT_ATTEMPTS)
+                    .speed(1)
+                    .prefix(t!("settings_dialog.at_most"))
+                    .suffix(t!("settings_dialog.tries_suffix")),
+            )
+            .on_hover_text(t!("settings_dialog.reconnect_attempts_explained"));
         });
         ui.end_row();
 

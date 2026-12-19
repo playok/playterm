@@ -76,7 +76,7 @@ RDP zeigt den entfernten Desktop in einem Tab mit anpassbarer Auflösung, Ton un
 
 ## Anmeldung und Konfigurationsdateien
 
-Prüfen Sie bei der ersten SSH-Verbindung den Fingerabdruck des Hostschlüssels. Ein geänderter gespeicherter Schlüssel blockiert die Verbindung. Aktivieren Sie SSH-Agent-Weiterleitung (`-A`) und vertrauenswürdige X11-Weiterleitung (`-Y`) nur für vertrauenswürdige Server. Lokales Signieren mit privaten RSA-Schlüsseln ist eingeschränkt; siehe [Authentifizierung auf Englisch](README.en.md#ssh-authentication-order) und [RSA-Schutzmaßnahmen](docs/security-rsa-223.md).
+Prüfen Sie bei der ersten SSH-Verbindung den Fingerabdruck des Hostschlüssels. Ein geänderter gespeicherter Schlüssel blockiert die Verbindung. Aktivieren Sie SSH-Agent-Weiterleitung (`-A`) und vertrauenswürdige X11-Weiterleitung (`-Y`) nur für vertrauenswürdige Server. Die Reihenfolge der Authentifizierung steht in der [englischen Referenz](README.en.md#ssh-authentication-order).
 
 Unter Windows liegt die Konfiguration in `%APPDATA%\playterm\config\`. Mit `PLAYTERM_CONFIG_DIR` können Sie für portablen Betrieb oder isolierte Tests ein anderes Verzeichnis angeben.
 

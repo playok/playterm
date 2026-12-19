@@ -23,7 +23,7 @@ use crate::menu::{self, Command, MenuState};
 use crate::power::{ScreenSaverGuard, SleepGuard};
 use crate::profile_form::expand_home;
 use crate::search_bar::SearchBar;
-use crate::session::{Session, SessionSpec, SessionState, TermSetup, printable};
+use crate::session::{RetryStep, Session, SessionSpec, SessionState, TermSetup, printable};
 use crate::settings_dialog::{SettingsDialog, SettingsResult};
 use crate::sidebar::{self, Sidebar, SidebarAction, VaultState};
 use crate::site_manager::{SiteManager, SiteManagerResult};

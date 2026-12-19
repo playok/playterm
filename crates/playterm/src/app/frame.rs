@@ -44,6 +44,7 @@ impl eframe::App for PlaytermApp {
             }
         }
         self.zmodem_folders(&ctx);
+        self.auto_reconnect(&ctx);
         // "Save password" from a login dialog, once that login has succeeded. Waits while another
         // dialog is open if the saved passwords of an older version still have to be unlocked
         // (that needs a dialog of its own).
