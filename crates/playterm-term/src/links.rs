@@ -51,16 +51,18 @@ fn url_char(c: char) -> bool {
 
 /// `end` with the sentence around the URL left out: trailing punctuation, and closing brackets
 /// that have no opening one inside the URL (`(see https://a.com/x)`).
+/// Linear in the URL's length: the brackets are counted once, then updated as the end moves.
 fn trim_end(text: &[char], start: usize, mut end: usize) -> usize {
-    let count = |end: usize, c: char| text[start..end].iter().filter(|x| **x == c).count();
+    let count = |c: char| text[start..end].iter().filter(|x| **x == c).count();
+    let (mut round, mut square) = (count('(') as isize - count(')') as isize, count('[') as isize - count(']') as isize);
     while end > start {
-        let unbalanced = |open, close| count(end, open) < count(end, close);
         match text[end - 1] {
-            '.' | ',' | ':' | ';' | '!' | '?' | '\'' => end -= 1,
-            ')' if unbalanced('(', ')') => end -= 1,
-            ']' if unbalanced('[', ']') => end -= 1,
+            '.' | ',' | ':' | ';' | '!' | '?' | '\'' => {}
+            ')' if round < 0 => round += 1,
+            ']' if square < 0 => square += 1,
             _ => break,
         }
+        end -= 1;
     }
     end
 }
