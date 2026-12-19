@@ -333,7 +333,7 @@ pub fn needs_paste_confirm(session: &Session, text: &str) -> bool {
 
 pub fn paste(session: &mut Session, text: &str) {
     let bracketed = session.terminal.term().mode().contains(TermMode::BRACKETED_PASTE);
-    session.send_text(&paste_bytes(text, bracketed));
+    session.send_paste(&paste_bytes(text, bracketed));
 }
 
 fn context_menu(ui: &mut egui::Ui, session: &mut Session, keys: &ClipboardKeys) {

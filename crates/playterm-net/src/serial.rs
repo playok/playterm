@@ -150,7 +150,7 @@ where
                 sink.data(buf[..n].to_vec()).await;
             }
             cmd = commands.recv() => match cmd {
-                Some(SessionCommand::Input(data)) => {
+                Some(SessionCommand::Input(data) | SessionCommand::Paste(data)) => {
                     stream.write_all(&data).await?;
                     idle.touch();
                 }

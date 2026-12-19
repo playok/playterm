@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - name: Nightly Rust
         run: rustup toolchain install nightly --profile minimal --no-self-update
-      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: cargo-fuzz@0.13.2
       - name: Ten-second VT parser smoke run
@@ -42,7 +42,7 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup component add llvm-tools-preview
-      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: cargo-llvm-cov@0.9.1
       - name: Reproduce signer HTML coverage without thresholds

@@ -11,6 +11,8 @@ UNRELEASED — v0.8.7 이후 개발 변경을 여기에 기록합니다. v0.8.7�
 - 의존성 정책을 CI에 넣었습니다. PR과 master push마다 cargo-deny로 라이선스와 RustSec 권고를 검사하고, MPL-2.0은 이유를 남긴 크레이트별 예외로만 허용합니다. Dependabot이 Cargo와 GitHub Actions 업데이트를 매주 열고, 워크플로의 Actions는 커밋 SHA로 고정했습니다. [#207](https://github.com/playok/playterm/issues/207)
 - SSH 라이브러리(russh 0.66)와 RDP 라이브러리(ironrdp-connector 0.13)를 올려 RSA 타이밍 공격 권고(RUSTSEC-2023-0071)가 패치된 `rsa 0.10.0`을 씁니다. `p521` 권고(RUSTSEC-2026-0662)와 yanked 의존성도 함께 갱신했습니다. OpenSSH 사용자 인증서로 RSA 키 인증을 할 때도 일반 RSA 키처럼 서버가 지원하는 `rsa-sha2-512`/`rsa-sha2-256`으로 서명합니다.
 
+- 사이트별 붙여넣기 지연을 추가했습니다. 사이트 편집 → '붙여넣기 지연'에서 줄마다·바이트마다 기다릴 시간(ms)을 정하면, 붙여넣은 내용을 UI가 아니라 연결 태스크에서 그 간격으로 나눠 보냅니다. 긴 설정을 한꺼번에 받으면 입력을 잃는 스위치·라우터 콘솔과 느린 보드용입니다. 보내는 동안 입력한 글자는 바로 전달되고, Ctrl+C를 누르면 남은 붙여넣기를 버립니다. SSH·Telnet·rlogin·Raw·시리얼에 적용되며 RDP에는 적용하지 않습니다. 기본값은 0(꺼짐)이고, 설정하지 않은 사이트는 `sessions.toml`에 새 항목이 생기지 않습니다. [#249](https://github.com/playok/playterm/issues/249)
+
 - 시리얼 고급 설정을 추가했습니다. 사이트 편집에서 포트를 열 때의 DTR/RTS 신호(기본: 켬), BREAK 길이(50–5000 ms, 기본 300 ms), 로컬 에코를 정할 수 있습니다. 연결 중에는 도구 메뉴와 탭 메뉴에서 DTR과 RTS를 켜고 끌 수 있습니다. 하드웨어 흐름 제어(RTS/CTS)를 쓰면 RTS는 드라이버가 제어하므로 설정할 수 없습니다. 신호를 지원하지 않는 USB 어댑터에서는 오류를 알리고 연결은 유지합니다. 로컬 에코는 입력한 글자, Enter(줄바꿈), Backspace만 표시하고 방향키 같은 제어 키는 표시하지 않습니다. 기본값을 쓰는 사이트는 `sessions.toml`이 바뀌지 않습니다. [#249](https://github.com/playok/playterm/issues/249)
 
 ## Fixes

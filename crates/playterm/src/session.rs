@@ -1358,6 +1358,11 @@ impl Session {
 
     /// Key presses and other control input (already encoded).
     pub fn send_bytes(&mut self, bytes: Vec<u8>) {
+        self.send_input(bytes, false);
+    }
+
+    /// Typed input, or pasted text (`paste`: sent with the site's paste delay).
+    fn send_input(&mut self, bytes: Vec<u8>, paste: bool) {
         if bytes.is_empty() {
             return;
         }
@@ -1418,7 +1423,11 @@ impl Session {
                 }
             }
             self.tx_bytes += bytes.len() as u64;
-            remote.handle.send(bytes);
+            if paste {
+                remote.handle.paste(bytes);
+            } else {
+                remote.handle.send(bytes);
+            }
         }
     }
 
@@ -1460,6 +1469,19 @@ impl Session {
         }
         let bytes = self.terminal.encode_input(text);
         self.send_bytes(bytes);
+    }
+
+    /// Pasted text (already made ready by `paste_bytes`): like [`Session::send_text`], but
+    /// sent with the site's paste delay.
+    pub fn send_paste(&mut self, text: &str) {
+        self.login = None;
+        self.start_screen = false;
+        if self.in_console() {
+            self.console_text(text);
+            return;
+        }
+        let bytes = self.terminal.encode_input(text);
+        self.send_input(bytes, true);
     }
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
@@ -1929,6 +1951,7 @@ mod tests {
             forwards: Vec::new(),
             serial: Default::default(),
             keepalive: Default::default(),
+            paste_delay: Default::default(),
             rdp: Default::default(),
             desktop: (1024, 768),
             term_type: "xterm-256color".into(),
@@ -2078,6 +2101,7 @@ mod tests {
             forwards: Vec::new(),
             serial: Default::default(),
             keepalive: Default::default(),
+            paste_delay: Default::default(),
             rdp: Default::default(),
             desktop: (1024, 768),
             term_type: "xterm-256color".into(),

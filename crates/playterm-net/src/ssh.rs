@@ -371,7 +371,7 @@ pub(crate) async fn run(
                 Some(_) => {}
             },
             cmd = commands.recv() => match cmd {
-                Some(SessionCommand::Input(data)) => {
+                Some(SessionCommand::Input(data) | SessionCommand::Paste(data)) => {
                     writer.data_bytes(data).await?;
                     idle.touch();
                 }
