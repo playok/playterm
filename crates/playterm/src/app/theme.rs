@@ -70,7 +70,7 @@ pub(super) fn soft_light() -> egui::Visuals {
     v.extreme_bg_color = gray(246); // text fields
     // Links dark enough to read on the light panels (#160).
     v.hyperlink_color = Color32::from_rgb(0, 95, 184);
-    v.code_bg_color = gray(222);
+    v.code.bg_color = gray(222);
     let w = &mut v.widgets;
     w.noninteractive.weak_bg_fill = gray(234);
     w.noninteractive.bg_fill = gray(234);

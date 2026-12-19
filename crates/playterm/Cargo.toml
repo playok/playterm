@@ -10,9 +10,9 @@ anyhow = "1.0.104"
 arboard = "3.7.0"
 chrono = "0.4.45"
 directories = "6.0.0"
-eframe = { version = "0.37.0", features = ["glow"] }
-egui_material_icons = { version = "0.9.0", default-features = false, features = ["outline"] }
-egui_tiles = "0.18"
+eframe = { version = "0.38.1", features = ["glow"] }
+egui_material_icons = { version = "0.10.0", default-features = false, features = ["outline"] }
+egui_tiles = "0.19"
 encoding_rs = "0.8.44"
 log = "0.4.35"
 memmap2 = "0.9.12"
@@ -33,7 +33,7 @@ zip = { version = "9.3.0", default-features = false, features = ["deflate-flate2
 [dev-dependencies]
 # The SSH test server, for the screen-flow tests.
 playterm-net = { version = "0.8.7", path = "../playterm-net", features = ["testing"] }
-egui_kittest = { version = "0.37.0", features = ["eframe"] }
+egui_kittest = { version = "0.38.1", features = ["eframe"] }
 tempfile = "3.27.0"
 winit = { version = "0.30.13", default-features = false }
 
