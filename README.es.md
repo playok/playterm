@@ -76,7 +76,7 @@ RDP muestra el escritorio remoto dentro de una pestaña, con resolución adaptab
 
 ## Autenticación y configuración
 
-Verifica la huella de la clave de host SSH al conectar por primera vez. Un cambio de clave guardada bloquea la conexión. Activa el reenvío del agente SSH (`-A`) y X11 de confianza (`-Y`) únicamente para servidores fiables. La firma local con claves privadas RSA está restringida; consulta la [autenticación en inglés](README.en.md#ssh-authentication-order) y el [registro de mitigación RSA](docs/security-rsa-223.md).
+Verifica la huella de la clave de host SSH al conectar por primera vez. Un cambio de clave guardada bloquea la conexión. Activa el reenvío del agente SSH (`-A`) y X11 de confianza (`-Y`) únicamente para servidores fiables. Consulta el orden de autenticación en la [referencia en inglés](README.en.md#ssh-authentication-order).
 
 En Windows, la configuración está en `%APPDATA%\playterm\config\`. La variable `PLAYTERM_CONFIG_DIR` permite cambiarla para un uso portátil o pruebas aisladas.
 

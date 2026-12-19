@@ -76,7 +76,7 @@ RDP affiche le bureau distant dans un onglet avec résolution adaptable, son et 
 
 ## Authentification et configuration
 
-Vérifiez l’empreinte de la clé d’hôte SSH à la première connexion. Une modification de la clé enregistrée bloque la connexion. N’activez le transfert d’agent SSH (`-A`) et le transfert X11 de confiance (`-Y`) que pour des serveurs fiables. La signature locale avec des clés privées RSA est restreinte ; consultez l’[authentification en anglais](README.en.md#ssh-authentication-order) et les [mesures d’atténuation RSA](docs/security-rsa-223.md).
+Vérifiez l’empreinte de la clé d’hôte SSH à la première connexion. Une modification de la clé enregistrée bloque la connexion. N’activez le transfert d’agent SSH (`-A`) et le transfert X11 de confiance (`-Y`) que pour des serveurs fiables. L’ordre d’authentification est décrit dans la [référence en anglais](README.en.md#ssh-authentication-order).
 
 Sous Windows, la configuration se trouve dans `%APPDATA%\playterm\config\`. La variable `PLAYTERM_CONFIG_DIR` permet de choisir un autre dossier pour un usage portable ou des tests isolés.
 

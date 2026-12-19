@@ -246,14 +246,6 @@ async fn key_file(
     let Some(key) = decode_key(&text, path, sink, ask_passphrase, deferred).await? else {
         return Ok(KeyAttempt::Unusable);
     };
-    // RustCrypto rsa currently has no RustSec-patched version for RUSTSEC-2023-0071.
-    // Apply this to the decoded algorithm, before claiming/offering/signing the key,
-    // so renamed files and every default/partial-success/jump fallback are covered.
-    // Agent keys follow a separate external-signer path and are not claimed here.
-    if key.algorithm().is_rsa() {
-        sink.notice(tr!("ssh_auth.local_rsa_private_key_signing_is_blocked_because", arg0 = path.display()));
-        return Ok(KeyAttempt::Unusable);
-    }
     let discovered;
     let certificate = if certificate.is_some() {
         certificate
