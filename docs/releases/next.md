@@ -17,7 +17,7 @@ UNRELEASED — v0.8.7 이후 개발 변경을 여기에 기록합니다. v0.8.7�
 
 ## Fixes
 
-- 아직 없습니다.
+- 시리얼 세션에서 BREAK를 지원하지 않는 USB 어댑터나 드라이버로 'BREAK 신호 보내기'를 누르면 연결이 끊기던 문제를 고쳤습니다. 이제 사유를 알리고 연결은 유지합니다. BREAK 상태를 해제하지 못하면 한 번 더 시도하고, 그래도 실패하면 회선으로 데이터를 보낼 수 없으므로 그 이유와 함께 연결을 끝냅니다. [#313](https://github.com/playok/playterm/issues/313)
 
 ## Compatibility and update notes
 

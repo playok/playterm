@@ -73,17 +73,16 @@ pub fn list_ports() -> Vec<SerialPortEntry> {
 /// The control side of a serial line: BREAK (used by consoles for ROMMON / password recovery)
 /// and the DTR / RTS outputs.
 pub(crate) trait SerialLine {
-    fn send_break(&mut self, duration: Duration) -> impl Future<Output = std::io::Result<()>> + Send;
+    /// Puts the line into the break state (`true`) or takes it out (`false`).
+    fn set_break(&mut self, on: bool) -> std::io::Result<()>;
     fn set_dtr(&mut self, on: bool) -> std::io::Result<()>;
     fn set_rts(&mut self, on: bool) -> std::io::Result<()>;
 }
 
 impl SerialLine for tokio_serial::SerialStream {
-    async fn send_break(&mut self, duration: Duration) -> std::io::Result<()> {
+    fn set_break(&mut self, on: bool) -> std::io::Result<()> {
         use tokio_serial::SerialPort as _;
-        self.set_break().map_err(std::io::Error::other)?;
-        tokio::time::sleep(duration).await;
-        self.clear_break().map_err(std::io::Error::other)
+        if on { tokio_serial::SerialPort::set_break(self) } else { self.clear_break() }.map_err(std::io::Error::other)
     }
 
     fn set_dtr(&mut self, on: bool) -> std::io::Result<()> {
@@ -95,6 +94,23 @@ impl SerialLine for tokio_serial::SerialStream {
         use tokio_serial::SerialPort as _;
         self.write_request_to_send(on).map_err(std::io::Error::other)
     }
+}
+
+/// Holds the line in the break state for `duration`. An adapter that cannot signal BREAK is
+/// reported and the session goes on (#313); a line that cannot be taken out of the break state
+/// again (after a second try) carries no data, so that ends the session.
+async fn send_break<S: SerialLine>(stream: &mut S, duration: Duration, sink: &EventSink) -> anyhow::Result<()> {
+    if let Err(e) = stream.set_break(true) {
+        sink.notice(tr!("serial.cannot_send_break_e", e = e));
+        return Ok(());
+    }
+    tokio::time::sleep(duration).await;
+    if let Err(e) = stream.set_break(false) {
+        log::warn!("ending BREAK failed, trying again: {e}");
+        stream.set_break(false).context(t!("serial.the_line_is_stuck_in_the_break_state"))?;
+    }
+    sink.notice(t!("common.sent_break"));
+    Ok(())
 }
 
 /// Sets DTR and RTS as asked. A driver that cannot (some USB adapters have no such pins) is
@@ -154,10 +170,7 @@ where
                     stream.write_all(&data).await?;
                     idle.touch();
                 }
-                Some(SessionCommand::SendBreak) => {
-                    stream.send_break(break_duration).await.context(t!("serial.cannot_send_break"))?;
-                    sink.notice(t!("common.sent_break"));
-                }
+                Some(SessionCommand::SendBreak) => send_break(&mut stream, break_duration, &sink).await?,
                 Some(SessionCommand::SerialSignals { dtr, rts }) => apply_signals(&mut stream, dtr, rts, &sink, true),
                 Some(SessionCommand::Resize { .. } | SessionCommand::Rdp(_)) => {}
                 Some(SessionCommand::ShellDir) => sink.send(SessionEvent::ShellDir(None)),
@@ -188,16 +201,21 @@ mod tests {
     use crate::keepalive::{KeepAlive, KeepAliveMode};
     use crate::session::SessionHandle;
 
+    /// What a [`FakeLine`] did, and failures to give (`"fail break"`, `"fail clear"`, `"fail rts"`).
+    type Signals = Arc<std::sync::Mutex<Vec<String>>>;
+
     /// In-memory "serial line" that counts BREAK signals and records DTR / RTS.
     struct FakeLine {
         io: DuplexStream,
         breaks: Arc<AtomicUsize>,
-        signals: Arc<std::sync::Mutex<Vec<String>>>,
+        signals: Signals,
+        /// When the line went into the break state.
+        started: Option<tokio::time::Instant>,
     }
 
     impl FakeLine {
         fn new(io: DuplexStream) -> Self {
-            Self { io, breaks: Arc::default(), signals: Arc::default() }
+            Self { io, breaks: Arc::default(), signals: Arc::default(), started: None }
         }
     }
 
@@ -228,9 +246,19 @@ mod tests {
     }
 
     impl SerialLine for FakeLine {
-        async fn send_break(&mut self, duration: Duration) -> std::io::Result<()> {
-            self.breaks.fetch_add(1, Ordering::Relaxed);
-            self.signals.lock().unwrap().push(format!("break {}ms", duration.as_millis()));
+        fn set_break(&mut self, on: bool) -> std::io::Result<()> {
+            let mut signals = self.signals.lock().unwrap();
+            let fail = if on { "fail break" } else { "fail clear" };
+            if let Some(i) = signals.iter().position(|s| s == fail) {
+                signals.remove(i);
+                return Err(std::io::Error::other("not supported by this adapter"));
+            }
+            if on {
+                self.breaks.fetch_add(1, Ordering::Relaxed);
+                self.started = Some(tokio::time::Instant::now());
+            } else if let Some(start) = self.started.take() {
+                signals.push(format!("break {}ms", start.elapsed().as_millis()));
+            }
             Ok(())
         }
 
@@ -310,7 +338,7 @@ mod tests {
         task.await.unwrap().unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn sets_dtr_rts_and_holds_break_as_configured() {
         let (line, _device) = tokio::io::duplex(1024);
         let fake = FakeLine::new(line);
@@ -330,6 +358,48 @@ mod tests {
         handle.close();
         task.await.unwrap().unwrap();
         assert_eq!(*signals.lock().unwrap(), ["dtr false", "break 1500ms", "fail rts"]);
+    }
+
+    /// A line on its own task, its far end, the session handle and the recorded signals.
+    fn spawn_line() -> (tokio::task::JoinHandle<anyhow::Result<()>>, DuplexStream, SessionHandle, Signals) {
+        let (line, device) = tokio::io::duplex(1024);
+        let fake = FakeLine::new(line);
+        let signals = fake.signals.clone();
+        let (handle, commands, sink) = SessionHandle::new(Arc::new(|| {}));
+        let idle = IdleTimer::new(&KeepAlive::default(), false, &sink);
+        (tokio::spawn(serve(fake, commands, sink, idle, Duration::from_millis(300))), device, handle, signals)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_break_the_adapter_cannot_send_is_told_and_the_line_stays_open() {
+        let (task, mut device, handle, signals) = spawn_line();
+        signals.lock().unwrap().push("fail break".into());
+        handle.send_break();
+        match next_event(&handle).await {
+            SessionEvent::Notice(n) => assert!(n.contains("not supported by this adapter"), "{n}"),
+            other => panic!("expected a notice, got {other:?}"),
+        }
+        handle.send(b"show ver\r".to_vec());
+        let mut buf = [0u8; 9];
+        device.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"show ver\r", "the session is still up");
+        handle.close();
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ending_the_break_is_tried_again_before_giving_up() {
+        let (task, _device, handle, signals) = spawn_line();
+        signals.lock().unwrap().push("fail clear".into());
+        handle.send_break();
+        assert!(matches!(next_event(&handle).await, SessionEvent::Notice(_)));
+        assert_eq!(signals.lock().unwrap().last().map(String::as_str), Some("break 300ms"), "the second try ended it");
+
+        // A line that stays in the break state cannot carry data: the session ends, saying why.
+        signals.lock().unwrap().extend(["fail clear".into(), "fail clear".into()]);
+        handle.send_break();
+        let err = task.await.unwrap().unwrap_err();
+        assert!(format!("{err:#}").contains("not supported by this adapter"), "{err:#}");
     }
 
     #[test]
