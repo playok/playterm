@@ -284,6 +284,10 @@ Connection commands connect in that tab, and the prompt comes back when the conn
       and last 3 characters (line breaks shown as ⏎, tabs as →), so copying the wrong range is noticed right away.
 - **Status bar** (bottom of the window, View → Status bar): connection state, target, encoding, logging indicator,
   terminal size (columns×rows), data received/sent on this connection (↓/↑, bytes after decryption), Caps Lock and Num Lock.
+- **Open links** (Tools → Settings → Terminal, on by default): **Ctrl+click** (Cmd+click on macOS) opens an `http://` or `https://` address in the
+  terminal in the default browser. Hold the key and point at it to see it underlined, with a hand cursor and the address. Addresses wrapped onto the
+  next row are read whole, a trailing period, comma or closing bracket is left out, and OSC 8 hyperlinks (`ls --hyperlink`, …) open too.
+  Other kinds (`file:`, `javascript:`, …) never open. Inside programs that use the mouse (vim `mouse=a`, tmux), Ctrl+click on a link still opens it.
 - Font size: **Ctrl+wheel**, **Ctrl+= / Ctrl+- / Ctrl+0** (also in the View menu). The size is saved.
 - **Find (Ctrl+Shift+F)**: searches the screen and the scrollback. Enter goes up (older output), Shift+Enter down.
   Visible matches are yellow and the current one is selected, ready to copy. All-lowercase searches ignore case.
@@ -546,7 +550,7 @@ On Linux playterm does not look for new versions: download them from the [releas
 | File | Contents |
 |---|---|
 | `sessions.toml` | Saved sites and templates (no passwords) |
-| `settings.toml` | Language, UI theme, font, size, color theme, scrollback, status bar, command input bar, sleep prevention, screen saver prevention, connection timeout, copy / paste keys, site manager view (tree/grid), ZMODEM download folder and asking for it, macros, update check / skipped version |
+| `settings.toml` | Language, UI theme, font, size, color theme, scrollback, opening links, status bar, command input bar, sleep prevention, screen saver prevention, connection timeout, copy / paste keys, site manager view (tree/grid), ZMODEM download folder and asking for it, macros, update check / skipped version |
 | `vault.toml` | Saved passwords, encrypted (XChaCha20-Poly1305) with a random key kept in the OS keychain (a master-password vault of an older version is converted once). Each password is stored with the target it was saved for (protocol, user, host, port), also encrypted: if a site in `sessions.toml` is pointed elsewhere, its password is not sent (changes made in playterm carry it along). Several windows do not delete each other's saved passwords |
 | `known_hosts` | SSH host keys. If a known host's key changes — even to a key of another type — the connection is refused (protection against man-in-the-middle attacks). Key types on record are asked for first. OpenSSH's `~/.ssh/known_hosts` and the system file (`/etc/ssh/ssh_known_hosts`, on Windows `%ProgramData%\ssh\ssh_known_hosts`) are checked too, read only, so a server already trusted with OpenSSH is not asked about again; their `@cert-authority` and `@revoked` lines apply as well. On Windows they are read only when the file and its folder are owned by SYSTEM, Administrators or the current user and no other account can write to them. Newly trusted keys are recorded only in this file; OpenSSH's files are never changed |
 | `known_rdp_hosts` | RDP server certificate fingerprints. A changed certificate is refused |
@@ -571,6 +575,7 @@ On Linux playterm does not look for new versions: download them from the [releas
 | Ctrl+Shift+M | Command input bar (bottom) on/off |
 | Ctrl+Shift+I | Typing into all tabs on/off |
 | Drag / double-click / triple-click | Select characters / words / lines (Shift+click extends) |
+| Ctrl+click (Cmd+click on macOS) | Open an http(s) link in the terminal in the browser (can be turned off in the settings) |
 | Shift+drag | Local selection even inside programs that use the mouse (vim `mouse=a`, htop, mc, tmux) |
 | Ctrl+C | Copy if there is a selection, otherwise send ^C |
 | Ctrl+Shift+C, Ctrl+Insert | Copy |

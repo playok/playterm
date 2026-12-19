@@ -734,6 +734,8 @@ aliases = ["zh-hant"]
 "dialogs.upload_with_sftp" = "使用 SFTP 上傳"
 "dialogs.zmodem_sends_files_only" = "ZMODEM 僅能傳送檔案，無法傳送資料夾。"
 "dialogs.zmodem_transfer_in_progress" = "已有 ZMODEM 傳輸正在進行中。"
+"settings_dialog.links" = "連結"
+"settings_dialog.only_http_and_https_links_open_in_the_browser" = "只用預設瀏覽器開啟 http 和 https 位址。按住該鍵並將指標移到連結上，會顯示底線和位址。"
 
 "settings_dialog.auto_reconnect" = "自動重新連線"
 "settings_dialog.reconnect_when_a_connection_drops" = "連線中斷時重新連線"
@@ -1056,3 +1058,4 @@ aliases = ["zh-hant"]
 "dialogs.zmodem_skips_folders" = "ZMODEM 會略過 {count} 個資料夾，僅傳送檔案。"
 "session.auto_reconnect_waiting" = "{secs} 秒後重新連線（第 {n}/{max} 次）· 按任意鍵停止"
 "session.auto_reconnect_gave_up" = "嘗試 {n} 次後仍無法重新連線"
+"settings_dialog.key_click_opens_links" = "{key}+按一下開啟連結"
