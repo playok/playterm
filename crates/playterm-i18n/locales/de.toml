@@ -735,6 +735,14 @@ aliases = []
 "dialogs.zmodem_sends_files_only" = "ZMODEM kann nur Dateien senden, keine Ordner."
 "dialogs.zmodem_transfer_in_progress" = "Eine ZMODEM-Übertragung läuft bereits."
 
+"settings_dialog.auto_reconnect" = "Automatisch neu verbinden"
+"settings_dialog.reconnect_when_a_connection_drops" = "Bei Verbindungsabbruch neu verbinden"
+"settings_dialog.auto_reconnect_explained" = "Bricht eine bestehende Verbindung mit einem Fehler ab (Netzwerkausfall, keine Keepalive-Antwort, Server weg), verbindet sich der Tab selbst neu und wartet vor jedem Versuch länger (zuerst 3 s, höchstens 60 s). Abmelden (exit) oder selbst Trennen verbindet nicht neu. Ein Tastendruck im Tab beendet es. Das gespeicherte Passwort wird verwendet, wenn die gespeicherten Passwörter geöffnet sind."
+"settings_dialog.at_most" = "höchstens "
+"settings_dialog.tries_suffix" = " Versuche"
+"settings_dialog.reconnect_attempts_explained" = "Wie oft versucht wird, bevor aufgegeben wird; nach einer erfolgreichen Verbindung wird neu gezählt."
+"session.auto_reconnect_stopped" = "Automatisches Neuverbinden beendet"
+"ssh.the_connection_to_the_server_was_lost" = "Die Verbindung zum Server wurde unterbrochen"
 [format]
 "app.broadcast.cannot_run_macro" = "Makro „{arg0}“ kann nicht ausgeführt werden: {e}"
 "app.broadcast.typing_into_all_tabs_other" = "Eingabe in alle Tabs · weitere: {others}"
@@ -1046,3 +1054,5 @@ aliases = []
 "zmodem.cannot_write" = "{arg0} kann nicht geschrieben werden: {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "Der Server hat eine Position ({pos}) hinter dem Dateiende angefordert"
 "dialogs.zmodem_skips_folders" = "ZMODEM überspringt {count} Ordner und sendet nur die Dateien."
+"session.auto_reconnect_waiting" = "Neue Verbindung in {secs} s (Versuch {n} von {max}) · beliebige Taste zum Abbrechen"
+"session.auto_reconnect_gave_up" = "Neuverbinden nach {n} Versuchen aufgegeben"

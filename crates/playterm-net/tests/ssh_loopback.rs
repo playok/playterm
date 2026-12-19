@@ -324,6 +324,15 @@ impl server::Handler for TestServer {
         if !self.shells.lock().unwrap().contains(&channel) {
             return Ok(());
         }
+        // The shell ends (exit 0), or the server goes away without ending it.
+        if data == b"exit" {
+            session.exit_status_request(channel, 0)?;
+            session.eof(channel)?;
+            return session.close(channel);
+        }
+        if data == b"drop" {
+            return session.disconnect(russh::Disconnect::ByApplication, "going away", "en");
+        }
         if data == b"probe-agent" {
             probe_agent(session.handle(), self.agent_events.clone());
             return Ok(());
@@ -1058,6 +1067,29 @@ fn first_connect_asks_for_host_key_then_runs_shell() {
     assert!(known_hosts::check_known_hosts_path("127.0.0.1", fx.port, fx.host_key.public_key(), &fx.known_hosts).unwrap());
     let h = fx.connect(ConnectParams { password: Some("secret".into()), ..fx.params() });
     expect_connected(&h);
+}
+
+/// Logging out ends the session without an error; the server going away without the shell
+/// ending is an error, which the app reconnects after (#251).
+#[test]
+fn a_logout_is_not_an_error_but_a_lost_connection_is() {
+    let fx = Fixture::new("lost", &[]);
+    fx.trust_host();
+    let h = fx.connect(ConnectParams { password: Some("secret".into()), ..fx.params() });
+    expect_connected(&h);
+    h.send(b"exit".to_vec());
+    assert!(matches!(skip_notices(&h), SessionEvent::Closed(None)));
+
+    let h = fx.connect(ConnectParams { password: Some("secret".into()), ..fx.params() });
+    expect_connected(&h);
+    h.send(b"drop".to_vec());
+    loop {
+        match skip_notices(&h) {
+            SessionEvent::Data(_) => {}
+            SessionEvent::Closed(Some(_)) => break,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
 }
 
 #[test]

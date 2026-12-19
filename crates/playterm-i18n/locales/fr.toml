@@ -735,6 +735,14 @@ aliases = []
 "dialogs.zmodem_sends_files_only" = "ZMODEM ne peut envoyer que des fichiers, pas des dossiers."
 "dialogs.zmodem_transfer_in_progress" = "Un transfert ZMODEM est déjà en cours."
 
+"settings_dialog.auto_reconnect" = "Reconnexion automatique"
+"settings_dialog.reconnect_when_a_connection_drops" = "Se reconnecter si la connexion tombe"
+"settings_dialog.auto_reconnect_explained" = "Quand une connexion établie se termine sur une erreur (réseau coupé, keepalive sans réponse, serveur arrêté), l’onglet se reconnecte tout seul en attendant plus longtemps avant chaque essai (3 s au début, jusqu’à 60 s). Se déconnecter (exit) ou couper soi-même ne reconnecte pas. Une touche pressée dans l’onglet l’arrête. Le mot de passe enregistré est utilisé si les mots de passe enregistrés sont ouverts."
+"settings_dialog.at_most" = "au plus "
+"settings_dialog.tries_suffix" = " essais"
+"settings_dialog.reconnect_attempts_explained" = "Nombre d’essais avant d’abandonner ; le compte repart de zéro une fois la connexion établie."
+"session.auto_reconnect_stopped" = "Reconnexion automatique arrêtée"
+"ssh.the_connection_to_the_server_was_lost" = "La connexion au serveur a été perdue"
 [format]
 "app.broadcast.cannot_run_macro" = "Impossible d’exécuter la macro « {arg0} » : {e}"
 "app.broadcast.typing_into_all_tabs_other" = "Saisie dans tous les onglets · autres : {others}"
@@ -1046,3 +1054,5 @@ aliases = []
 "zmodem.cannot_write" = "Impossible d’écrire {arg0} : {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "Le serveur a demandé une position ({pos}) au-delà de la fin du fichier"
 "dialogs.zmodem_skips_folders" = "ZMODEM ignore {count} dossier(s) et envoie uniquement les fichiers."
+"session.auto_reconnect_waiting" = "Reconnexion dans {secs} s (essai {n} sur {max}) · appuyez sur une touche pour arrêter"
+"session.auto_reconnect_gave_up" = "Reconnexion abandonnée après {n} essais"

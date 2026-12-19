@@ -300,6 +300,23 @@ impl PlaytermApp {
         self.sessions[i].reconnect(&self.net, waker);
     }
 
+    /// Reconnects the tabs whose connection dropped, when the settings say so (#251). The
+    /// saved password is used if the saved passwords are open; no dialog opens for them.
+    pub(super) fn auto_reconnect(&mut self, ctx: &egui::Context) {
+        let attempts = self.settings.auto_reconnect.then_some(self.settings.reconnect_attempts);
+        let now = Instant::now();
+        for i in 0..self.sessions.len() {
+            match self.sessions[i].auto_reconnect(attempts, now) {
+                RetryStep::Idle => {}
+                RetryStep::Wait(at) => ctx.request_repaint_after(at.saturating_duration_since(now)),
+                RetryStep::Now => {
+                    self.restore_and_reconnect(i);
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
     /// Forgets the password of `id` now, or once the saved passwords open.
     pub(super) fn forget_secret(&mut self, id: &str) {
         if self.open_vault(false) == Gate::Open {
