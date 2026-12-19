@@ -481,6 +481,8 @@ server (xterm, installers…) show on the X server of this PC.
 - **Trusted (-Y)** in the site's settings (or `ssh -Y`) passes the real cookie (or none), and the server's X programs can reach the whole
   display of this PC, keyboard included. Turn it on only for servers you trust.
 
+**Post-quantum key exchange:** SSH key exchange offers the ML-KEM hybrids first: `mlkem768x25519-sha256` (X25519MLKEM768, OpenSSH 10's default), then `mlkem768nistp256-sha256` and `mlkem1024nistp384-sha384`. Servers without them get `curve25519-sha256` and the other classical exchanges. Nothing needs to be set, and jump hosts work the same way. `sntrup761x25519-sha512` is not supported.
+
 Turn on **Legacy SSH equipment compatibility** in a site's advanced settings to allow `diffie-hellman-group14-sha1`, `diffie-hellman-group1-sha1`, AES-CBC and HMAC-SHA1 for that site. It is off by default and modern algorithms remain preferred. Enable only for older equipment that needs it. 3DES is not supported. A jump host needs its own saved-site opt-in.
 
 ## SSH authentication order

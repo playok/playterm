@@ -865,6 +865,28 @@ fn legacy_algorithms_require_site_opt_in_and_exchange_data() {
     }
 }
 
+#[test]
+fn post_quantum_key_exchanges_connect_by_default() {
+    use std::borrow::Cow;
+    for (name, kex) in [
+        ("pq-mlkem768x25519", russh::kex::MLKEM768X25519_SHA256),
+        ("pq-mlkem768nistp256", russh::kex::MLKEM768NISTP256_SHA256),
+        ("pq-mlkem1024nistp384", russh::kex::MLKEM1024NISTP384_SHA384),
+    ] {
+        // A server that allows nothing else: connecting proves the client offers it.
+        let preferred = russh::Preferred { kex: Cow::Owned(vec![kex, russh::kex::EXTENSION_SUPPORT_AS_SERVER]), ..Default::default() };
+        let fx = Fixture::with_preferences(name, &[], None, random_key(Algorithm::Ed25519), Vec::new(), preferred);
+        fx.trust_host();
+        let mut params = fx.params();
+        params.password = Some("secret".into());
+        let h = fx.connect(params);
+        assert!(matches!(skip_notices(&h), SessionEvent::Connected), "{name}");
+        h.send(b"pq-echo\r\n".to_vec());
+        assert!(read_until(&h, "pq-echo").contains("pq-echo"));
+        h.close();
+    }
+}
+
 fn next_event(h: &SessionHandle) -> SessionEvent {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
