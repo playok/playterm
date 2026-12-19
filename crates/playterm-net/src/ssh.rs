@@ -367,7 +367,10 @@ pub(crate) async fn run(
                 Some(ChannelMsg::ExitStatus { exit_status }) if exit_status != 0 => {
                     sink.notice(tr!("ssh.remote_shell_exit_code", exit_status = exit_status));
                 }
-                Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
+                Some(ChannelMsg::Eof | ChannelMsg::Close) => break,
+                // The connection went away without the shell ending (network down, keepalive
+                // unanswered, server gone): an error, so the tab can reconnect by itself (#251).
+                None => bail!(t!("ssh.the_connection_to_the_server_was_lost")),
                 Some(_) => {}
             },
             cmd = commands.recv() => match cmd {

@@ -140,6 +140,10 @@ pub struct AppSettings {
     pub connect_timeout: u32,
     /// Ask before closing tabs (or quitting) while their connections are up.
     pub confirm_close: bool,
+    /// Connect again by itself when a connection that was up ends with an error (#251).
+    pub auto_reconnect: bool,
+    /// Tries of [`Self::auto_reconnect`] before giving up, each after a longer wait.
+    pub reconnect_attempts: u32,
     /// Copy / paste keys of the terminal.
     pub clipboard: ClipboardKeys,
     /// App shortcuts that can be given back to the terminal.
@@ -203,6 +207,9 @@ impl AppSettings {
     pub const MIN_CONNECT_TIMEOUT: u32 = 3;
     pub const MAX_CONNECT_TIMEOUT: u32 = 300;
     pub const DEFAULT_CONNECT_TIMEOUT: u32 = 15;
+    pub const MIN_RECONNECT_ATTEMPTS: u32 = 1;
+    pub const MAX_RECONNECT_ATTEMPTS: u32 = 100;
+    pub const DEFAULT_RECONNECT_ATTEMPTS: u32 = 5;
 
     /// Loads `path`; a missing file gives the defaults.
     pub fn load(path: &Path) -> io::Result<Self> {
@@ -262,6 +269,7 @@ impl AppSettings {
         };
         self.scrollback = self.scrollback.clamp(Self::MIN_SCROLLBACK, Self::MAX_SCROLLBACK);
         self.connect_timeout = self.connect_timeout.clamp(Self::MIN_CONNECT_TIMEOUT, Self::MAX_CONNECT_TIMEOUT);
+        self.reconnect_attempts = self.reconnect_attempts.clamp(Self::MIN_RECONNECT_ATTEMPTS, Self::MAX_RECONNECT_ATTEMPTS);
         self
     }
 }
@@ -282,6 +290,8 @@ impl Default for AppSettings {
             prevent_screensaver: false,
             connect_timeout: Self::DEFAULT_CONNECT_TIMEOUT,
             confirm_close: true,
+            auto_reconnect: false,
+            reconnect_attempts: Self::DEFAULT_RECONNECT_ATTEMPTS,
             clipboard: ClipboardKeys::default(),
             shortcuts: ShortcutKeys::default(),
             site_view: SiteView::Tree,
@@ -376,6 +386,8 @@ mod tests {
             prevent_screensaver: true,
             connect_timeout: 60,
             confirm_close: false,
+            auto_reconnect: true,
+            reconnect_attempts: 20,
             clipboard: ClipboardKeys { copy_on_select: true, ctrl_v: true, right_click_paste: true, ..Default::default() },
             shortcuts: ShortcutKeys { alt_arrows_switch_tabs: true, ctrl_zoom: false },
             site_view: SiteView::Grid,
@@ -391,12 +403,16 @@ mod tests {
         assert_eq!(AppSettings::load(&path).unwrap(), s);
 
         // Missing keys take defaults; out-of-range values are clamped.
-        std::fs::write(&path, "font_size = 99\nscrollback = 1\nconnect_timeout = 0\n").unwrap();
+        std::fs::write(&path, "font_size = 99\nscrollback = 1\nconnect_timeout = 0\nreconnect_attempts = 0\n").unwrap();
         let s = AppSettings::load(&path).unwrap();
         assert_eq!((s.font.as_str(), s.font_size, s.scrollback), (AppSettings::DEFAULT_FONT, 40.0, 100));
         assert_eq!(s.connect_timeout, AppSettings::MIN_CONNECT_TIMEOUT, "no endless wait");
+        assert_eq!(s.reconnect_attempts, AppSettings::MIN_RECONNECT_ATTEMPTS);
         std::fs::write(&path, "theme = \"Dracula\"\n").unwrap();
         assert_eq!(AppSettings::load(&path).unwrap().connect_timeout, 15, "older files get the default");
+        let older = AppSettings::load(&path).unwrap();
+        assert!(!older.auto_reconnect, "older files do not reconnect by themselves");
+        assert_eq!(older.reconnect_attempts, AppSettings::DEFAULT_RECONNECT_ATTEMPTS);
         assert_eq!(AppSettings::load(&path).unwrap().clipboard, ClipboardKeys::default());
         assert_eq!(AppSettings::load(&path).unwrap().ui_theme, UiTheme::System, "the system's light or dark by default");
         std::fs::write(&path, "ui_theme = \"dark\"\n").unwrap();

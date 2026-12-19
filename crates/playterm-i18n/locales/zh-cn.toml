@@ -735,6 +735,14 @@ aliases = ["zh-hans", "zh-sg"]
 "dialogs.zmodem_sends_files_only" = "ZMODEM 只能发送文件，不能发送文件夹。"
 "dialogs.zmodem_transfer_in_progress" = "已有一个 ZMODEM 传输正在进行中。"
 
+"settings_dialog.auto_reconnect" = "自动重新连接"
+"settings_dialog.reconnect_when_a_connection_drops" = "连接断开时重新连接"
+"settings_dialog.auto_reconnect_explained" = "已建立的连接因错误断开时（网络故障、keepalive 无响应、服务器停止），标签页会自动重新连接，每次尝试前等待更久（先 3 秒，最多 60 秒）。注销（exit）或手动断开不会重新连接。在标签页中按任意键即可停止。如果已保存的密码处于打开状态，则使用该密码。"
+"settings_dialog.at_most" = "最多 "
+"settings_dialog.tries_suffix" = " 次"
+"settings_dialog.reconnect_attempts_explained" = "放弃前尝试的次数；连接成功后重新计数。"
+"session.auto_reconnect_stopped" = "已停止自动重新连接"
+"ssh.the_connection_to_the_server_was_lost" = "与服务器的连接已断开"
 [format]
 "app.broadcast.cannot_run_macro" = "无法运行宏“{arg0}”：{e}"
 "app.broadcast.typing_into_all_tabs_other" = "正在向所有标签页输入 · 另有 {others} 个"
@@ -1047,3 +1055,5 @@ aliases = ["zh-hans", "zh-sg"]
 "zmodem.cannot_write" = "无法写入 {arg0}：{e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "服务器请求的位置（{pos}）超出文件末尾"
 "dialogs.zmodem_skips_folders" = "ZMODEM 将跳过 {count} 个文件夹，仅发送文件。"
+"session.auto_reconnect_waiting" = "{secs} 秒后重新连接（第 {n}/{max} 次）· 按任意键停止"
+"session.auto_reconnect_gave_up" = "尝试 {n} 次后仍无法重新连接"

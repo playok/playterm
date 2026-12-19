@@ -735,6 +735,14 @@ aliases = ["zh-hant"]
 "dialogs.zmodem_sends_files_only" = "ZMODEM 僅能傳送檔案，無法傳送資料夾。"
 "dialogs.zmodem_transfer_in_progress" = "已有 ZMODEM 傳輸正在進行中。"
 
+"settings_dialog.auto_reconnect" = "自動重新連線"
+"settings_dialog.reconnect_when_a_connection_drops" = "連線中斷時重新連線"
+"settings_dialog.auto_reconnect_explained" = "已建立的連線因錯誤中斷時（網路故障、keepalive 無回應、伺服器停止），分頁會自動重新連線，每次嘗試前等待更久（先 3 秒，最多 60 秒）。登出（exit）或手動中斷不會重新連線。在分頁中按任意鍵即可停止。若已儲存的密碼處於開啟狀態，則使用該密碼。"
+"settings_dialog.at_most" = "最多 "
+"settings_dialog.tries_suffix" = " 次"
+"settings_dialog.reconnect_attempts_explained" = "放棄前嘗試的次數；連線成功後重新計數。"
+"session.auto_reconnect_stopped" = "已停止自動重新連線"
+"ssh.the_connection_to_the_server_was_lost" = "與伺服器的連線已中斷"
 [format]
 "app.broadcast.cannot_run_macro" = "無法執行巨集「{arg0}」：{e}"
 "app.broadcast.typing_into_all_tabs_other" = "正在向所有分頁輸入 · 另有 {others} 個"
@@ -1047,3 +1055,5 @@ aliases = ["zh-hant"]
 "zmodem.cannot_write" = "無法寫入 {arg0}：{e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "伺服器要求的位置（{pos}）超出檔案結尾"
 "dialogs.zmodem_skips_folders" = "ZMODEM 會略過 {count} 個資料夾，僅傳送檔案。"
+"session.auto_reconnect_waiting" = "{secs} 秒後重新連線（第 {n}/{max} 次）· 按任意鍵停止"
+"session.auto_reconnect_gave_up" = "嘗試 {n} 次後仍無法重新連線"

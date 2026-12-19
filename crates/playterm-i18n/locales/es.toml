@@ -735,6 +735,14 @@ aliases = []
 "dialogs.zmodem_sends_files_only" = "ZMODEM solo puede enviar archivos, no carpetas."
 "dialogs.zmodem_transfer_in_progress" = "Ya hay una transferencia ZMODEM en curso."
 
+"settings_dialog.auto_reconnect" = "Reconexión automática"
+"settings_dialog.reconnect_when_a_connection_drops" = "Reconectar si se cae la conexión"
+"settings_dialog.auto_reconnect_explained" = "Si una conexión establecida termina con un error (red caída, keepalive sin respuesta, servidor detenido), la pestaña vuelve a conectarse sola y espera más antes de cada intento (3 s al principio, hasta 60 s). Cerrar sesión (exit) o desconectar a mano no reconecta. Pulsar una tecla en la pestaña lo detiene. Se usa la contraseña guardada si las contraseñas guardadas están abiertas."
+"settings_dialog.at_most" = "máx. "
+"settings_dialog.tries_suffix" = " intentos"
+"settings_dialog.reconnect_attempts_explained" = "Cuántas veces intentarlo antes de rendirse; la cuenta vuelve a empezar cuando la conexión se establece."
+"session.auto_reconnect_stopped" = "Reconexión automática detenida"
+"ssh.the_connection_to_the_server_was_lost" = "Se perdió la conexión con el servidor"
 [format]
 "app.broadcast.cannot_run_macro" = "No se puede ejecutar la macro «{arg0}»: {e}"
 "app.broadcast.typing_into_all_tabs_other" = "Escribiendo en todas las pestañas · otras: {others}"
@@ -1047,3 +1055,5 @@ aliases = []
 "zmodem.cannot_write" = "No se puede escribir {arg0}: {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "El servidor solicitó una posición ({pos}) posterior al final del archivo"
 "dialogs.zmodem_skips_folders" = "ZMODEM omitirá {count} carpeta(s) y enviará solo los archivos."
+"session.auto_reconnect_waiting" = "Reconectando en {secs} s (intento {n} de {max}) · pulsa una tecla para detener"
+"session.auto_reconnect_gave_up" = "No se pudo reconectar tras {n} intentos"

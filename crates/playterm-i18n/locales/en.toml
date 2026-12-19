@@ -734,6 +734,14 @@ aliases = []
 "dialogs.zmodem_sends_files_only" = "ZMODEM can only send files, not folders."
 "dialogs.zmodem_transfer_in_progress" = "A ZMODEM transfer is already in progress."
 
+"settings_dialog.auto_reconnect" = "Auto reconnect"
+"settings_dialog.reconnect_when_a_connection_drops" = "Reconnect when a connection drops"
+"settings_dialog.auto_reconnect_explained" = "When a connection that was up ends with an error (network down, no keepalive answer, server gone), the tab connects again by itself, waiting longer before each try (3 s at first, up to 60 s). Logging out (exit) or disconnecting yourself does not reconnect. A key pressed in the tab stops it. The saved password is used if the saved passwords are open."
+"settings_dialog.at_most" = "at most "
+"settings_dialog.tries_suffix" = " tries"
+"settings_dialog.reconnect_attempts_explained" = "How many times to try before giving up; counted again once a connection is up."
+"session.auto_reconnect_stopped" = "Stopped reconnecting"
+"ssh.the_connection_to_the_server_was_lost" = "The connection to the server was lost"
 [format]
 "app.broadcast.cannot_run_macro" = "Cannot run macro '{arg0}': {e}"
 "app.broadcast.typing_into_all_tabs_other" = "Typing into all tabs · {others} other"
@@ -1046,3 +1054,5 @@ aliases = []
 "zmodem.cannot_write" = "Cannot write {arg0}: {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "The server asked for a position ({pos}) past the end of the file"
 "dialogs.zmodem_skips_folders" = "ZMODEM skips {count} folder(s) and sends only the files."
+"session.auto_reconnect_waiting" = "Reconnecting in {secs} s (try {n} of {max}) · press any key to stop"
+"session.auto_reconnect_gave_up" = "Gave up reconnecting after {n} tries"

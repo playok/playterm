@@ -735,6 +735,14 @@ aliases = []
 "dialogs.zmodem_sends_files_only" = "ZMODEMはフォルダーではなくファイルのみ送信できます。"
 "dialogs.zmodem_transfer_in_progress" = "ZMODEM転送がすでに進行中です。"
 
+"settings_dialog.auto_reconnect" = "自動再接続"
+"settings_dialog.reconnect_when_a_connection_drops" = "接続が切れたら再接続"
+"settings_dialog.auto_reconnect_explained" = "接続していたセッションがエラーで切れたとき（ネットワーク障害、keepalive の応答なし、サーバー停止）、タブが自動で再接続します。試行のたびに待ち時間を延ばします（最初は 3 秒、最大 60 秒）。ログアウト（exit）や自分で切断した場合は再接続しません。タブで何かキーを押すと止まります。保存済みパスワードが開いていればそれを使います。"
+"settings_dialog.at_most" = "最大 "
+"settings_dialog.tries_suffix" = " 回"
+"settings_dialog.reconnect_attempts_explained" = "あきらめるまでの試行回数です。接続に成功すると最初から数え直します。"
+"session.auto_reconnect_stopped" = "自動再接続を停止しました"
+"ssh.the_connection_to_the_server_was_lost" = "サーバーとの接続が失われました"
 [format]
 "app.broadcast.cannot_run_macro" = "マクロ「{arg0}」を実行できません：{e}"
 "app.broadcast.typing_into_all_tabs_other" = "すべてのタブに入力中 · 他 {others} 個"
@@ -1047,3 +1055,5 @@ aliases = []
 "zmodem.cannot_write" = "{arg0} に書き込めません：{e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "サーバーがファイルの末尾を超える位置（{pos}）を要求しました"
 "dialogs.zmodem_skips_folders" = "ZMODEMは{count}個のフォルダーをスキップし、ファイルのみ送信します。"
+"session.auto_reconnect_waiting" = "{secs} 秒後に再接続します（{n}/{max} 回目）· 何かキーを押すと停止"
+"session.auto_reconnect_gave_up" = "{n} 回試しましたが再接続できませんでした"

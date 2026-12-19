@@ -734,6 +734,14 @@ aliases = []
 "dialogs.zmodem_sends_files_only" = "ZMODEM может отправлять только файлы, но не папки."
 "dialogs.zmodem_transfer_in_progress" = "Передача ZMODEM уже выполняется."
 
+"settings_dialog.auto_reconnect" = "Автоповторное подключение"
+"settings_dialog.reconnect_when_a_connection_drops" = "Переподключаться при обрыве связи"
+"settings_dialog.auto_reconnect_explained" = "Если установленное соединение обрывается с ошибкой (сбой сети, нет ответа на keepalive, сервер недоступен), вкладка подключается снова сама, с каждым разом ожидая дольше (сначала 3 с, не более 60 с). Выход (exit) или отключение вручную не вызывают переподключения. Нажатие любой клавиши во вкладке останавливает его. Используется сохранённый пароль, если сохранённые пароли открыты."
+"settings_dialog.at_most" = "не более "
+"settings_dialog.tries_suffix" = " попыток"
+"settings_dialog.reconnect_attempts_explained" = "Сколько раз пытаться, прежде чем сдаться; после успешного подключения счёт начинается заново."
+"session.auto_reconnect_stopped" = "Автоповторное подключение остановлено"
+"ssh.the_connection_to_the_server_was_lost" = "Соединение с сервером потеряно"
 [format]
 "app.broadcast.cannot_run_macro" = "Не удалось выполнить макрос «{arg0}»: {e}"
 "app.broadcast.typing_into_all_tabs_other" = "Ввод во все вкладки · других вкладок: {others}"
@@ -1046,3 +1054,5 @@ aliases = []
 "zmodem.cannot_write" = "Не удалось записать {arg0}: {e}"
 "zmodem.the_server_asked_for_a_position_past_the" = "Сервер запросил позицию ({pos}) за концом файла"
 "dialogs.zmodem_skips_folders" = "ZMODEM пропустит папок: {count} и отправит только файлы."
+"session.auto_reconnect_waiting" = "Повторное подключение через {secs} с (попытка {n} из {max}) · нажмите любую клавишу для остановки"
+"session.auto_reconnect_gave_up" = "Не удалось переподключиться после {n} попыток"
