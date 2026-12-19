@@ -169,7 +169,9 @@ fn expected_hash(sums: &str, name: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// `playterm.exe` from the package.
+/// `playterm.exe` from the package. Only Windows installs in place (`AUTO_INSTALL`), so only it
+/// carries the ZIP reader (#236).
+#[cfg(windows)]
 fn extract_exe(package: &[u8]) -> Result<Vec<u8>, String> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(package)).map_err(|e| format!("zip: {e}"))?;
     let file = zip.by_name(EXE).map_err(|e| format!("zip ({EXE}): {e}"))?;
@@ -179,6 +181,12 @@ fn extract_exe(package: &[u8]) -> Result<Vec<u8>, String> {
         return Err(tr!("update.the_in_the_package_is_not_valid", EXE = EXE));
     }
     Ok(exe)
+}
+
+/// Never called: other systems open the download page instead (`AUTO_INSTALL`).
+#[cfg(not(windows))]
+fn extract_exe(_package: &[u8]) -> Result<Vec<u8>, String> {
+    Err(format!("{EXE} is installed in place only on Windows"))
 }
 
 /// `exe` with `suffix` added to its file name.
@@ -676,21 +684,25 @@ mod tests {
         assert!(matches!(latest, Ok(Some(_)) | Err(_)), "any release is newer than 0.0.1");
     }
 
+    #[cfg(windows)]
     #[test]
-    fn package_and_replace() {
+    fn package_extracts_the_exe() {
         use std::io::Write as _;
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         zip.start_file(EXE, zip::write::SimpleFileOptions::default()).unwrap();
         zip.write_all(b"MZ new").unwrap();
         zip.start_file("README.md", zip::write::SimpleFileOptions::default()).unwrap();
         let package = zip.finish().unwrap().into_inner();
-        let exe = extract_exe(&package).unwrap();
-        assert_eq!(exe, b"MZ new");
+        assert_eq!(extract_exe(&package).unwrap(), b"MZ new");
+    }
 
+    #[test]
+    fn replace_keeps_the_old_exe_aside() {
+        let exe = b"MZ new";
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(EXE);
         std::fs::write(&path, b"MZ old").unwrap();
-        replace_exe(&path, &exe).unwrap();
+        replace_exe(&path, exe).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"MZ new");
         assert_eq!(std::fs::read(sibling(&path, ".old")).unwrap(), b"MZ old");
         assert!(!sibling(&path, ".new").exists());
