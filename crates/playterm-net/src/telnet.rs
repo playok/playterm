@@ -485,7 +485,7 @@ async fn run_with_tls(
                 }
             }
             cmd = commands.recv() => match cmd {
-                Some(SessionCommand::Input(data)) => {
+                Some(SessionCommand::Input(data) | SessionCommand::Paste(data)) => {
                     if telnet { writer.write_all(&codec.encode_input(&data)).await?; } else { writer.write_all(&data).await?; }
                     idle.touch();
                 }
@@ -608,6 +608,7 @@ mod tests {
             forwards: Vec::new(),
             serial: Default::default(),
             keepalive: Default::default(),
+            paste_delay: Default::default(),
             rdp: Default::default(),
             desktop: (1024, 768),
             term_type: "xterm".into(),

@@ -814,6 +814,7 @@ impl Fixture {
             forwards: Vec::new(),
             serial: Default::default(),
             keepalive: Default::default(),
+            paste_delay: Default::default(),
             rdp: Default::default(),
             desktop: (1024, 768),
             term_type: "xterm-256color".into(),

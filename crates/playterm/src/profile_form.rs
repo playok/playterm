@@ -7,7 +7,7 @@ use eframe::egui;
 use playterm_config::{AutoLogin, LoginStep, SessionProfile, TabColor};
 use playterm_i18n::{t, tr};
 use playterm_net::{
-    ForwardKind, ForwardRule, KeepAlive, KeepAliveMode, Protocol, SerialFlow, SerialParity, SerialPortEntry, SerialSettings,
+    ForwardKind, ForwardRule, KeepAlive, KeepAliveMode, PasteDelay, Protocol, SerialFlow, SerialParity, SerialPortEntry, SerialSettings,
     decode_escapes, list_ports,
 };
 use playterm_term::Charset;
@@ -391,6 +391,25 @@ fn keepalive_ui(ui: &mut egui::Ui, k: &mut KeepAlive, protocol: Protocol) {
             if protocol == Protocol::Serial && k.mode == KeepAliveMode::Protocol {
                 ui.colored_label(ui.visuals().warn_fg_color, t!("profile_form.serial_lines_have_no_protocol_keep_alive_use"));
             }
+        });
+    });
+}
+
+fn paste_delay_ui(ui: &mut egui::Ui, d: &mut PasteDelay) {
+    let title = if d.is_off() {
+        t!("profile_form.paste_delay_off").to_owned()
+    } else {
+        tr!("profile_form.paste_delay_s", char_ms = d.char_ms, line_ms = d.line_ms)
+    };
+    egui::CollapsingHeader::new(title).id_salt("paste-delay").show(ui, |ui| {
+        ui.weak(t!("profile_form.paste_delay_help"));
+        egui::Grid::new("paste-delay-grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label(t!("profile_form.after_each_line"));
+            ui.add(egui::DragValue::new(&mut d.line_ms).range(0..=PasteDelay::MAX_LINE_MS).speed(10).suffix(t!("common.ms")));
+            ui.end_row();
+            ui.label(t!("profile_form.after_each_byte"));
+            ui.add(egui::DragValue::new(&mut d.char_ms).range(0..=PasteDelay::MAX_CHAR_MS).speed(1).suffix(t!("common.ms")));
+            ui.end_row();
         });
     });
 }
@@ -868,6 +887,7 @@ impl ProfileForm {
         if opts.meta && self.profile.protocol != Protocol::Rdp {
             self.auto_login_ui(ui);
             keepalive_ui(ui, &mut self.profile.keepalive, self.profile.protocol);
+            paste_delay_ui(ui, &mut self.profile.paste_delay);
             log_ui(ui, &mut self.profile.log);
         }
 
@@ -1007,6 +1027,7 @@ impl ProfileForm {
         p.log.dir = p.log.dir.trim().trim_matches('"').to_owned();
         p.auto_login = validate_auto_login(&p.auto_login)?;
         p.keepalive = validate_keepalive(&p.keepalive)?;
+        p.paste_delay = p.paste_delay.clamped();
         let password = (!self.password.is_empty()).then(|| self.password.clone());
         if p.protocol == Protocol::Serial {
             p.serial.port = p.serial.port.trim().to_uppercase();

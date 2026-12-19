@@ -2,7 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use playterm_term::Charset;
-use playterm_types::{ForwardRule, KeepAlive, Protocol, RdpSettings, SerialSettings};
+use playterm_types::{ForwardRule, KeepAlive, PasteDelay, Protocol, RdpSettings, SerialSettings};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil::{random_id, write_atomic};
@@ -152,6 +152,9 @@ pub struct SessionProfile {
     pub auto_login: AutoLogin,
     /// Keeps the connection from timing out while idle.
     pub keepalive: KeepAlive,
+    /// Sends pasted text a line or a byte at a time (network equipment consoles).
+    #[serde(skip_serializing_if = "PasteDelay::is_off")]
+    pub paste_delay: PasteDelay,
     /// Color of the site's tabs; `None` for the usual look.
     pub tab_color: Option<TabColor>,
     /// A short word shown with the site's tabs, its connection line and the window title
@@ -199,6 +202,7 @@ impl Default for SessionProfile {
             log: LogSettings::default(),
             auto_login: AutoLogin::default(),
             keepalive: KeepAlive::default(),
+            paste_delay: PasteDelay::default(),
             tab_color: None,
             tab_label: String::new(),
             jump_host: String::new(),
@@ -884,6 +888,19 @@ mod tests {
         for section in ["forward", "keepalive", "serial", "rdp"] {
             assert_eq!(before["session"][0][section], after["session"][0][section], "{section}");
         }
+    }
+
+    #[test]
+    fn paste_delay_is_stored_only_when_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.toml");
+        let mut store = ProfileStore::load(&path).unwrap();
+        let mut p = SessionProfile { name: "switch".into(), host: "10.0.0.2".into(), ..SessionProfile::new().unwrap() };
+        store.upsert(p.clone()).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("paste_delay"), "older versions see no new table");
+        p.paste_delay = PasteDelay { line_ms: 300, char_ms: 2 };
+        store.upsert(p.clone()).unwrap();
+        assert_eq!(ProfileStore::load(&path).unwrap().get(&p.id).unwrap().paste_delay, p.paste_delay);
     }
 
     #[test]
