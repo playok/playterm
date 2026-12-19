@@ -76,7 +76,7 @@ RDP 在分頁中顯示遠端桌面，支援解析度調整、音效與 Unicode �
 
 ## 驗證與設定檔
 
-首次 SSH 連線時請核對主機金鑰指紋，已儲存金鑰變更時會拒絕連線。SSH 代理程式轉送（`-A`）與信任的 X11 轉送（`-Y`）僅應對可信任伺服器啟用。本機 RSA 私密金鑰簽署受到限制，請參閱[驗證說明（英文）](README.en.md#ssh-authentication-order)與 [RSA 緩解措施](docs/security-rsa-223.md)。
+首次 SSH 連線時請核對主機金鑰指紋，已儲存金鑰變更時會拒絕連線。SSH 代理程式轉送（`-A`）與信任的 X11 轉送（`-Y`）僅應對可信任伺服器啟用。驗證順序請參閱[驗證說明（英文）](README.en.md#ssh-authentication-order)。
 
 Windows 預設設定目錄是 `%APPDATA%\playterm\config\`。可透過 `PLAYTERM_CONFIG_DIR` 變更，以便可攜式使用或隔離測試設定。
 

@@ -1010,7 +1010,6 @@ aliases = []
 "ssh_auth.cannot_read_the_key_file" = "Cannot read the key file ({arg0}): {e}"
 "ssh_auth.cannot_read_user_certificate" = "Cannot read user certificate: {arg0}"
 "ssh_auth.key_passphrase" = "Key passphrase: {name}"
-"ssh_auth.local_rsa_private_key_signing_is_blocked_because" = "Local RSA private-key signing is blocked because of RUSTSEC-2023-0071 ({arg0}). Use a non-RSA key, an external SSH agent, or password authentication if the server allows it. The key file was not changed."
 "ssh_auth.other_users_may_read_or_write_the_private" = "Other users may read or write the private key file ({arg0}). Restrict it with chmod 600."
 "ssh_auth.user_certificate_does_not_match_private_key" = "User certificate does not match private key: {arg0}"
 "ssh_auth.wrong_passphrase" = "{name}: wrong passphrase"

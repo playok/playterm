@@ -1,4 +1,13 @@
-# RSA 임시 완화와 남은 공급망 차단 (#223)
+# RSA 서명 차단과 해제 (#223)
+
+## 현재 상태: 차단 해제
+
+RustSec은 [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)의 패치 버전을 `rsa >= 0.10.0`으로 등록했다. v0.8.8부터 lockfile의 RSA는 `rsa 0.10.0` 하나뿐이다. SSH(russh 0.66.2, ssh-key 0.7.0)와 RDP(picky 7.0.0-rc.31, sspi 0.24.0, winscard 0.5.0) 모두 이 버전을 쓴다(`cargo tree --locked --target all --all-features -i rsa`). `ignore = []`인 `deny.toml`로 `cargo deny --all-features check --warn unmaintained advisories`가 통과한다(2026-12-20, cargo-deny로 확인).
+
+그래서 아래의 임시 완화를 풀었다. 로컬 RSA 개인 키 파일은 명시적 파일, 기본 `id_rsa`, 에이전트 실패 후 fallback, partial success, 점프 호스트 모두에서 다른 키처럼 서명한다. 해시는 서버가 알리는 `rsa-sha2-512`/`rsa-sha2-256`을 쓴다. SSH 루프백 시험이 이 경로들과 RSA 사용자 인증서, 암호화된 RSA 파일을 확인한다. 원격 타이밍 공격을 재현하거나 상수 시간 동작을 직접 증명한 시험은 아니며, 그 판단은 upstream 패치와 RustSec 등록에 근거한다.
+
+아래는 v0.7.0–v0.8.8에 적용했던 임시 완화의 기록이다.
+
 
 ## 적용한 정책
 

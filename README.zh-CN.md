@@ -76,7 +76,7 @@ RDP 在标签内显示远程桌面，支持分辨率调整、声音和 Unicode �
 
 ## 认证与配置文件
 
-首次 SSH 连接时请核对主机密钥指纹，已保存密钥发生变化时会拒绝连接。SSH 代理转发（`-A`）和受信任 X11 转发（`-Y`）只应对可信服务器启用。本地 RSA 私钥签名受到限制，参见[认证说明（英文）](README.en.md#ssh-authentication-order)和 [RSA 缓解措施](docs/security-rsa-223.md)。
+首次 SSH 连接时请核对主机密钥指纹，已保存密钥发生变化时会拒绝连接。SSH 代理转发（`-A`）和受信任 X11 转发（`-Y`）只应对可信服务器启用。认证顺序参见[认证说明（英文）](README.en.md#ssh-authentication-order)。
 
 Windows 默认配置目录为 `%APPDATA%\playterm\config\`。可通过 `PLAYTERM_CONFIG_DIR` 修改，用于便携运行或隔离测试配置。
 

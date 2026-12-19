@@ -1011,7 +1011,6 @@ aliases = ["zh-hans", "zh-sg"]
 "ssh_auth.cannot_read_the_key_file" = "无法读取密钥文件（{arg0}）：{e}"
 "ssh_auth.cannot_read_user_certificate" = "无法读取用户证书：{arg0}"
 "ssh_auth.key_passphrase" = "密钥口令：{name}"
-"ssh_auth.local_rsa_private_key_signing_is_blocked_because" = "由于 RUSTSEC-2023-0071（{arg0}），已阻止使用本地 RSA 私钥签名。请使用非 RSA 密钥、外部 SSH 代理，或在服务器允许时使用密码认证。密钥文件未被更改。"
 "ssh_auth.other_users_may_read_or_write_the_private" = "其他用户可能可以读写私钥文件（{arg0}）。请使用 chmod 600 限制权限。"
 "ssh_auth.user_certificate_does_not_match_private_key" = "用户证书与私钥不匹配：{arg0}"
 "ssh_auth.wrong_passphrase" = "{name}：密钥口令错误"

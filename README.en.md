@@ -481,6 +481,8 @@ server (xterm, installers…) show on the X server of this PC.
 - **Trusted (-Y)** in the site's settings (or `ssh -Y`) passes the real cookie (or none), and the server's X programs can reach the whole
   display of this PC, keyboard included. Turn it on only for servers you trust.
 
+**Post-quantum key exchange:** SSH key exchange offers the ML-KEM hybrids first: `mlkem768x25519-sha256` (X25519MLKEM768, OpenSSH 10's default), then `mlkem768nistp256-sha256` and `mlkem1024nistp384-sha384`. Servers without them get `curve25519-sha256` and the other classical exchanges. Nothing needs to be set, and jump hosts work the same way. `sntrup761x25519-sha512` is not supported.
+
 Turn on **Legacy SSH equipment compatibility** in a site's advanced settings to allow `diffie-hellman-group14-sha1`, `diffie-hellman-group1-sha1`, AES-CBC and HMAC-SHA1 for that site. It is off by default and modern algorithms remain preferred. Enable only for older equipment that needs it. 3DES is not supported. A jump host needs its own saved-site opt-in.
 
 ## SSH authentication order
@@ -505,7 +507,7 @@ SSH host certificates require an explicitly trusted CA in `known_hosts`. See [co
 
 When a public key was accepted and the server still asks for the plain `password` method (for example `AuthenticationMethods publickey,password`), the saved account password is used instead of prompting again. A further factor asked through keyboard-interactive, such as a one-time code, never gets the saved password.
 
-Local RSA private-key files are skipped before signing as an interim mitigation for RUSTSEC-2023-0071, including renamed files and default `id_rsa` fallback. Ed25519/ECDSA files remain supported. RSA through an external agent uses a separate signer path; the agent's security and remaining RDP scope require separate assessment. See the [RSA mitigation record](docs/security-rsa-223.md). This does not mean the advisory is officially patched.
+RSA private-key files (including `id_rsa`) sign like any other key, with the `rsa-sha2-512`/`rsa-sha2-256` hash the server advertises. Signing uses `rsa 0.10.0`, the release that patches RUSTSEC-2023-0071. Versions v0.7.0–v0.8.8 refused to sign with RSA key files; the [RSA record](docs/security-rsa-223.md) explains why.
 
 Password fields (login, key passphrase, export master password, a site's password) switch the input method (IME) off: even right after typing
 Korean in the terminal, a password is typed in Latin letters instead of jamo hidden behind the dots, which would fail the login. The input mode comes back when the dialog closes.
