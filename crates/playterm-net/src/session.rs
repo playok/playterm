@@ -213,6 +213,11 @@ pub(crate) enum SessionCommand {
     ShellDir,
     /// Serial BREAK / Telnet IAC BRK.
     SendBreak,
+    /// Serial DTR / RTS levels; `None` leaves that line as it is.
+    SerialSignals {
+        dtr: Option<bool>,
+        rts: Option<bool>,
+    },
     /// Keyboard and mouse for an RDP desktop.
     Rdp(Vec<RdpInput>),
     Close,
@@ -313,6 +318,11 @@ impl SessionHandle {
     /// Sends a BREAK signal (serial line break, Telnet `IAC BRK`).
     pub fn send_break(&self) {
         let _ = self.commands.send(SessionCommand::SendBreak);
+    }
+
+    /// Sets the DTR / RTS outputs of a serial line (`None` leaves one as it is).
+    pub fn set_serial_signals(&self, dtr: Option<bool>, rts: Option<bool>) {
+        let _ = self.commands.send(SessionCommand::SerialSignals { dtr, rts });
     }
 
     /// Opens an SFTP channel on this SSH connection; answered with [`SessionEvent::Sftp`].

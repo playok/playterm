@@ -502,7 +502,7 @@ async fn run_with_tls(
                     writer.write_all(&[IAC, BRK]).await?;
                     sink.notice(t!("common.sent_break"));
                 }
-                Some(SessionCommand::Rdp(_)) => {}
+                Some(SessionCommand::Rdp(_) | SessionCommand::SerialSignals { .. }) => {}
                 Some(SessionCommand::ShellDir) => sink.send(SessionEvent::ShellDir(None)),
                 Some(SessionCommand::OpenSftp) => {
                     sink.send(SessionEvent::Sftp(Err(t!("telnet.sftp_is_not_available_in_telnet_sessions")
