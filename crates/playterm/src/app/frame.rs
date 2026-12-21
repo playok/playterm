@@ -19,8 +19,12 @@ impl eframe::App for PlaytermApp {
         let active_id = self.sessions.get(self.active).map(|s| s.id);
         let downloads = self.zmodem_dir.clone();
         let ask = self.settings.zmodem_ask;
-        for session in &mut self.sessions {
-            session.poll(&downloads, ask);
+        // The tabs share one frame's time for their output (see `output_share`).
+        let output_deadline = Instant::now() + crate::session::POLL_TIME_BUDGET;
+        let tabs = self.sessions.len();
+        for (i, session) in self.sessions.iter_mut().enumerate() {
+            let share = crate::session::output_share(output_deadline.saturating_duration_since(Instant::now()), tabs - i);
+            session.poll_for(&downloads, ask, share);
             if session.in_zmodem() {
                 // Timeouts of the transfer, also while nothing arrives.
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
