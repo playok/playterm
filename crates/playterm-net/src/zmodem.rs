@@ -426,7 +426,13 @@ pub struct Detector {
 
 impl Detector {
     pub fn scan(&mut self, chunk: &[u8]) -> Option<Start> {
-        for (i, &b) in chunk.iter().enumerate() {
+        let mut i = 0;
+        while i < chunk.len() {
+            // With nothing matched, only a ZPAD can start the marker: skip ahead to the next one.
+            if self.matched == 0 {
+                i += memchr::memchr(ZPAD, &chunk[i..])?;
+            }
+            let b = chunk[i];
             if self.matched == MARKER.len() {
                 self.matched = 0;
                 let at = (i + 1).saturating_sub(MARKER.len() + 1);
@@ -444,6 +450,7 @@ impl Detector {
             } else {
                 0
             };
+            i += 1;
         }
         None
     }
@@ -1953,6 +1960,53 @@ mod tests {
         assert_eq!(d.scan(b"0000"), Some(Start::Download { at: 0, rest: 1 }));
         assert_eq!(d.scan(b"x**\x18B0100000023be50"), Some(Start::Upload { at: 1, rest: 7 }));
         assert_eq!(d.scan(b"**\x18B09 and ** \x18B00"), None);
+    }
+
+    /// `Detector::scan` one byte at a time, as it worked before it skipped ahead to a ZPAD.
+    fn scan_bytewise(matched: &mut usize, chunk: &[u8]) -> Option<Start> {
+        for (i, &b) in chunk.iter().enumerate() {
+            if *matched == MARKER.len() {
+                *matched = 0;
+                let at = (i + 1).saturating_sub(MARKER.len() + 1);
+                match b {
+                    b'0' => return Some(Start::Download { at, rest: i + 1 }),
+                    b'1' => return Some(Start::Upload { at, rest: i + 1 }),
+                    _ => {}
+                }
+            }
+            *matched = if b == MARKER[*matched] {
+                *matched + 1
+            } else if b == ZPAD {
+                if *matched == 2 { 2 } else { 1 }
+            } else {
+                0
+            };
+        }
+        None
+    }
+
+    #[test]
+    fn skipping_to_a_pad_finds_the_same_starts() {
+        let pieces: [&[u8]; 9] = [b"text ", b"*", b"**", b"***", b"\x18", b"B", b"0", b"1", b"**\x18B0"];
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize
+        };
+        for _ in 0..500 {
+            let stream: Vec<u8> = (0..30).flat_map(|_| pieces[next() % pieces.len()].iter().copied()).collect();
+            let (mut fast, mut slow) = (Detector::default(), 0);
+            let mut at = 0;
+            while at < stream.len() {
+                let end = (at + 1 + next() % 16).min(stream.len());
+                let chunk = &stream[at..end];
+                assert_eq!(fast.scan(chunk), scan_bytewise(&mut slow, chunk), "{stream:?} at {at}..{end}");
+                assert_eq!(fast.matched, slow);
+                at = end;
+            }
+        }
     }
 
     #[test]

@@ -58,13 +58,17 @@ impl KeyboardMode {
 pub(crate) struct KeyboardTracker {
     parser: Parser,
     state: KeyboardState,
+    /// Whether `parser` is known to be in its ground state, where only ESC starts a sequence.
+    ground: bool,
 }
 
 impl Default for KeyboardTracker {
     fn default() -> Self {
-        Self { parser: Parser::new(), state: KeyboardState::default() }
+        Self { parser: Parser::new(), state: KeyboardState::default(), ground: true }
     }
 }
+
+const ESC: u8 = 0x1b;
 
 impl KeyboardTracker {
     /// Advances the tracker with decoded UTF-8 bytes from the remote side.
@@ -74,7 +78,27 @@ impl KeyboardTracker {
     pub(crate) fn advance(&mut self, bytes: &[u8], emit_replies: bool) -> Vec<String> {
         self.state.emit_replies = emit_replies;
         self.state.replies.clear();
-        self.parser.advance(&mut self.state, bytes);
+        // In vte's ground state only ESC starts a sequence, and the text in between means
+        // nothing here: while the parser is known to be there, skip ahead to the next ESC. Each
+        // sequence is parsed up to its dispatch, which leaves the parser in ground again.
+        // Anything else (an unfinished sequence, one vte drops) goes through byte by byte until
+        // a later sequence settles it.
+        let mut rest = bytes;
+        loop {
+            if self.ground {
+                match memchr::memchr(ESC, rest) {
+                    Some(start) => rest = &rest[start..],
+                    None => break,
+                }
+            }
+            self.state.dispatched = false;
+            let parsed = self.parser.advance_until_terminated(&mut self.state, rest);
+            rest = &rest[parsed..];
+            self.ground = self.state.dispatched;
+            if rest.is_empty() {
+                break;
+            }
+        }
         std::mem::take(&mut self.state.replies)
     }
 
@@ -89,6 +113,7 @@ impl KeyboardTracker {
     /// Clears all keyboard protocol modes on both screens (called by `Terminal::reset_modes`).
     pub(crate) fn reset(&mut self) {
         self.parser = Parser::new();
+        self.ground = true;
         self.state.reset();
     }
 }
@@ -101,6 +126,9 @@ struct KeyboardState {
     modify_other_keys: ModifyOtherKeys,
     emit_replies: bool,
     replies: Vec<String>,
+    /// Set when vte dispatches a sequence after which it is back in ground; it stops
+    /// `advance_until_terminated` there.
+    dispatched: bool,
 }
 
 impl KeyboardState {
@@ -129,6 +157,7 @@ fn param_at(params: &Params, idx: usize) -> Option<u16> {
 
 impl Perform for KeyboardState {
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        self.dispatched = true;
         if ignore {
             return;
         }
@@ -217,7 +246,17 @@ impl Perform for KeyboardState {
         }
     }
 
+    fn osc_dispatch(&mut self, _params: &[&[u8]], bell_terminated: bool) {
+        // A string ended by ESC leaves the parser in that escape, not in ground.
+        self.dispatched = bell_terminated;
+    }
+
+    fn terminated(&self) -> bool {
+        self.dispatched
+    }
+
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
+        self.dispatched = true;
         // RIS (full terminal reset): `ESC c`.
         if !ignore && intermediates.is_empty() && byte == b'c' {
             self.reset();
@@ -228,6 +267,93 @@ impl Perform for KeyboardState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every byte through the parser, as the tracker worked before it skipped text.
+    #[derive(Default)]
+    struct Reference {
+        parser: Parser,
+        state: KeyboardState,
+    }
+
+    impl Reference {
+        fn advance(&mut self, bytes: &[u8]) -> Vec<String> {
+            self.state.emit_replies = true;
+            self.state.replies.clear();
+            self.parser.advance(&mut self.state, bytes);
+            std::mem::take(&mut self.state.replies)
+        }
+    }
+
+    #[test]
+    fn skipping_text_tracks_the_same_modes() {
+        let pieces: [&[u8]; 24] = [
+            b"plain text ",
+            b"\x1b]0;unterminated",
+            b"\x1b]0;x\x1b",
+            "한글 ✓ ".as_bytes(),
+            b"\r\n",
+            b"\x1b[1;32m",
+            b"\x1b[>1u",
+            b"\x1b[<u",
+            b"\x1b[=1;2u",
+            b"\x1b[?u",
+            b"\x1b[>4;2m",
+            b"\x1b[>4;1m",
+            b"\x1b[?4m",
+            b"\x1b[?1049h",
+            b"\x1b[?1049l",
+            b"\x1b[!p",
+            b"\x1bc",
+            b"\x1b]0;title\x07",
+            b"\x1b]8;;http://x\x1b\\",
+            b"\x1bP1$q\x1b\\",
+            b"\x1b_apc text\x1b\\",
+            b"\x1b[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;29;30;31;32;33;34m",
+            b"\x1b[",
+            b"\x18",
+        ];
+        let mut seed = 0x1234_5678_u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize
+        };
+        for _ in 0..3000 {
+            let stream: Vec<u8> = (0..40).flat_map(|_| pieces[next() % pieces.len()].iter().copied()).collect();
+            let (mut fast, mut slow) = (KeyboardTracker::default(), Reference::default());
+            let mut at = 0;
+            while at < stream.len() {
+                let end = (at + 1 + next() % 24).min(stream.len());
+                let chunk = &stream[at..end];
+                assert_eq!(fast.advance(chunk, true), slow.advance(chunk), "{stream:?} at {at}..{end}");
+                assert_eq!(fast.state.stack, slow.state.stack);
+                assert_eq!(fast.state.inactive_stack, slow.state.inactive_stack);
+                assert_eq!(fast.modify_other_keys(), slow.state.modify_other_keys);
+                at = end;
+            }
+        }
+    }
+
+    #[test]
+    fn a_sequence_split_across_reads_is_still_seen() {
+        let mut tracker = KeyboardTracker::default();
+        assert!(tracker.advance(b"text \x1b[>", true).is_empty());
+        assert!(tracker.advance(b"1", true).is_empty());
+        assert!(tracker.advance(b"u more text", true).is_empty());
+        assert_eq!(tracker.kitty_flags(), KITTY_DISAMBIGUATE);
+        assert!(tracker.advance(b"plain text only", true).is_empty());
+        assert_eq!(tracker.advance(b"\x1b[?u", true), vec!["\x1b[?1u"]);
+    }
+
+    #[test]
+    fn a_string_ended_by_esc_leaves_the_parser_in_an_escape() {
+        // The ESC that ends the string starts the next sequence, here cut off at the read.
+        let mut tracker = KeyboardTracker::default();
+        tracker.advance(b"\x1b]0;title\x1b", true);
+        tracker.advance(b"[>1u", true);
+        assert_eq!(tracker.kitty_flags(), KITTY_DISAMBIGUATE);
+    }
 
     #[test]
     fn kitty_push_query_set_pop() {
