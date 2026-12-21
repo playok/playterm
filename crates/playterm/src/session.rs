@@ -22,10 +22,17 @@ use crate::rdp_view::RdpScreen;
 use crate::search_bar::SearchBar;
 use crate::sftp_view::{SftpBrowser, human_size};
 
-/// Output one frame takes from the connection at most (bytes, and time spent on it), so a
-/// flood does not freeze the window; the rest waits for the next frame.
-const POLL_OUTPUT_BUDGET: usize = 1024 * 1024;
-const POLL_TIME_BUDGET: Duration = Duration::from_millis(12);
+/// Time one frame spends on received output at most, over all tabs, so a flood does not freeze
+/// the window; the rest waits for the next frame. No byte limit: how much fits in that time is
+/// up to the machine, and a byte limit left a fast one waiting for the next frame with time to spare.
+pub(crate) const POLL_TIME_BUDGET: Duration = Duration::from_millis(12);
+
+/// The part of the frame's output time left (`remaining`) that the next tab gets, with
+/// `tabs_left` tabs (itself included) still to go: an even share, so one flooding tab cannot
+/// hold the others back, and what a quiet tab leaves goes to the ones after it.
+pub(crate) fn output_share(remaining: Duration, tabs_left: usize) -> Duration {
+    remaining / tabs_left.max(1) as u32
+}
 
 /// How often the progress line of a ZMODEM download is redrawn.
 const ZMODEM_REDRAW: Duration = Duration::from_millis(200);
@@ -828,10 +835,16 @@ impl Session {
         }
     }
 
-    /// Processes pending network and terminal events; a ZMODEM download saves into `downloads`,
-    /// or with `ask` into the folder the user picks (see [`Session::take_zmodem_question`]).
-    /// Returns `true` if anything changed.
+    /// [`poll_for`](Self::poll_for) with a whole frame's time, as a tab alone in the window.
+    #[cfg(test)]
     pub fn poll(&mut self, downloads: &Path, ask: bool) -> bool {
+        self.poll_for(downloads, ask, POLL_TIME_BUDGET)
+    }
+
+    /// Processes pending network and terminal events, spending at most `budget` on received
+    /// output; a ZMODEM download saves into `downloads`, or with `ask` into the folder the user
+    /// picks (see [`Session::take_zmodem_question`]). Returns `true` if anything changed.
+    pub fn poll_for(&mut self, downloads: &Path, ask: bool, budget: Duration) -> bool {
         if self.zmodem_dir != downloads {
             self.zmodem_dir = downloads.to_owned();
         }
@@ -877,9 +890,8 @@ impl Session {
         // A flood of output is drawn over several frames, so the window keeps answering: each
         // frame takes events for a while, then asks for the next frame to go on.
         let started = Instant::now();
-        let mut taken = 0usize;
         loop {
-            if taken >= POLL_OUTPUT_BUDGET || started.elapsed() >= POLL_TIME_BUDGET {
+            if started.elapsed() >= budget {
                 if let Some(remote) = &self.remote {
                     remote.handle.wake();
                 }
@@ -887,9 +899,6 @@ impl Session {
             }
             let Some(event) = self.remote.as_ref().and_then(|r| r.handle.try_recv()) else { break };
             changed = true;
-            if let SessionEvent::Data(bytes) = &event {
-                taken += bytes.len();
-            }
             match event {
                 SessionEvent::Connected => {
                     self.state = SessionState::Connected;
@@ -2354,6 +2363,35 @@ mod tests {
         assert!(longest < Duration::from_millis(500), "a frame took {longest:?}");
         // ... and what waited for the window stayed under the limit (plus one read).
         assert!(most_pending <= playterm_net::MAX_PENDING_OUTPUT + 256 * 1024, "{most_pending} bytes waited");
+    }
+
+    #[test]
+    fn a_frame_takes_as_much_output_as_its_time_allows() {
+        const TOTAL: usize = 16 * 1024 * 1024;
+        let (mut session, _net) = flood_tab(TOTAL);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        // Let output pile up, well past what the old 1 MB a frame let through.
+        while session.remote.as_ref().map_or(0, |r| r.handle.pending_output()) < 4 * 1024 * 1024 {
+            assert!(Instant::now() < deadline, "the output did not arrive");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // No time: nothing is taken, and the output waits for the next frame.
+        session.poll_for(Path::new(""), false, Duration::ZERO);
+        assert_eq!(session.rx_bytes, 0);
+        // Time enough: all that waited is taken in one frame.
+        session.poll_for(Path::new(""), false, Duration::from_secs(30));
+        assert!(session.rx_bytes as usize >= 4 * 1024 * 1024, "took {} bytes", session.rx_bytes);
+    }
+
+    #[test]
+    fn tabs_share_the_frames_output_time() {
+        let frame = Duration::from_millis(12);
+        assert_eq!(output_share(frame, 3), Duration::from_millis(4));
+        // What a quiet tab leaves goes to the ones after it.
+        assert_eq!(output_share(frame - Duration::from_millis(1), 2), Duration::from_micros(5500));
+        assert_eq!(output_share(frame, 1), frame);
+        assert_eq!(output_share(frame, 0), frame);
+        assert_eq!(output_share(Duration::ZERO, 2), Duration::ZERO);
     }
 
     #[test]
