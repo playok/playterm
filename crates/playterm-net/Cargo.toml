@@ -28,14 +28,14 @@ ironrdp-tls = { version = "0.3", features = ["native-tls"] }
 ironrdp-tokio = "0.13"
 log = "0.4.35"
 memchr = "2.8.4"
-playterm-i18n = { version = "0.8.8", path = "../playterm-i18n" }
+playterm-i18n = { version = "0.8.9", path = "../playterm-i18n" }
 # 0.66 moved each algorithm behind a feature: the same set as 0.65's defaults, on ring.
 russh = { version = "0.66.2", default-features = false, features = [
     "ring", "flate2", "key-rsa", "key-ecdsa", "key-encryption", "hash-sha1",
     "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "kex-mlkem-nistp",
 ] }
 russh-sftp = "4.0.0"
-playterm-types = { version = "0.8.8", path = "../playterm-types" }
+playterm-types = { version = "0.8.9", path = "../playterm-types" }
 sha2 = "0.11.3"
 smallvec = "1"
 # Urgent (out-of-band) data, which rlogin servers use to ask for the window size.
@@ -63,7 +63,7 @@ testing = ["dep:rand"]
 
 [dev-dependencies]
 futures = "0.3.34"
-playterm-config = { version = "0.8.8", path = "../playterm-config" }
+playterm-config = { version = "0.8.9", path = "../playterm-config" }
 tempfile = "3"
 rand = { version = "0.10", features = ["thread_rng"] }
 tokio = { version = "1.54.1", features = ["test-util", "process"] }
