@@ -42,10 +42,25 @@ pub(crate) struct OscGuard {
 impl OscGuard {
     /// `input` as the parser should see it: complete OSC strings within their limit, others
     /// dropped. Bytes of an unfinished OSC (or a trailing ESC) are kept for the next call.
-    pub(crate) fn filter(&mut self, input: &[u8]) -> &[u8] {
+    pub(crate) fn filter<'a>(&'a mut self, input: &'a [u8]) -> &'a [u8] {
+        // Most output has no OSC string in it: it goes through as it is, without a copy.
+        if self.state == State::Ground && memchr::memchr(ESC, input).is_none() {
+            return input;
+        }
         self.out.clear();
-        for &byte in input {
-            self.push(byte);
+        let mut rest = input;
+        while !rest.is_empty() {
+            if self.state == State::Ground {
+                // Nothing before the next ESC can start a string: copy it in one go.
+                let run = memchr::memchr(ESC, rest).unwrap_or(rest.len());
+                self.out.extend_from_slice(&rest[..run]);
+                rest = &rest[run..];
+                if rest.is_empty() {
+                    break;
+                }
+            }
+            self.push(rest[0]);
+            rest = &rest[1..];
         }
         &self.out
     }
@@ -164,6 +179,51 @@ mod tests {
         assert_eq!(run(&mut g, &[&copy]), copy);
         let too_big = [b"\x1b]52;c;".as_slice(), &vec![b'Q'; CLIPBOARD_LIMIT + 1], b"\x07"].concat();
         assert!(run(&mut g, &[&too_big]).is_empty());
+    }
+
+    /// The guard one byte at a time, as it worked before plain runs were copied whole.
+    fn bytewise(guard: &mut OscGuard, input: &[u8]) -> Vec<u8> {
+        guard.out.clear();
+        for &byte in input {
+            guard.push(byte);
+        }
+        std::mem::take(&mut guard.out)
+    }
+
+    #[test]
+    fn copying_runs_whole_changes_nothing() {
+        let pieces: [&[u8]; 12] = [
+            b"plain text ",
+            "한글 ".as_bytes(),
+            b"\x1b[1;31m",
+            b"\x1b]0;title\x07",
+            b"\x1b]8;;http://x\x1b\\",
+            b"\x1b]2;",
+            b"\x07",
+            b"\x1b",
+            b"\x18",
+            b"\x1b]52;c;QUJD",
+            b"\x1b\\",
+            b"\r\n",
+        ];
+        let mut seed = 0x2545_f491_u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize
+        };
+        for _ in 0..200 {
+            let stream: Vec<u8> = (0..40).flat_map(|_| pieces[next() % pieces.len()].iter().copied()).collect();
+            let (mut fast, mut slow) = (OscGuard::default(), OscGuard::default());
+            let mut at = 0;
+            while at < stream.len() {
+                let end = (at + 1 + next() % 24).min(stream.len());
+                let chunk = &stream[at..end];
+                assert_eq!(fast.filter(chunk), bytewise(&mut slow, chunk).as_slice(), "{stream:?} at {at}..{end}");
+                at = end;
+            }
+        }
     }
 
     #[test]
