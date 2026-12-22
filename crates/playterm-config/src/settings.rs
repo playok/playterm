@@ -224,9 +224,45 @@ impl AppSettings {
         }
     }
 
+    /// Writes all settings over the file; see [`Self::save_changes`] for a file other windows use.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let text = toml::to_string_pretty(self).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         write_atomic(path, text.as_bytes())
+    }
+
+    /// Saves what this window changed since `base` (its settings when last loaded or saved) into
+    /// the file as it is now, so the changes other windows saved meanwhile stay (#332). Of a
+    /// setting changed in both, the last save wins. On an error the file is left as it was.
+    pub fn save_changes(&self, base: &Self, path: &Path) -> io::Result<()> {
+        let _lock = crate::fsutil::lock_config(path)?;
+        if !path.try_exists()? {
+            return self.save(path);
+        }
+        match Self::load(path) {
+            Ok(latest) => latest.with_changes(base, self)?.save(path),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                Self::back_up(path)?;
+                self.save(path)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// These settings with the changes made from `base` to `mine`.
+    fn with_changes(self, base: &Self, mine: &Self) -> io::Result<Self> {
+        let table = |s: &Self| toml::Table::try_from(s).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
+        let mut merged = table(&self)?;
+        apply_changes(&mut merged, &table(base)?, &table(mine)?);
+        let mut merged: Self = merged.try_into().map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        // The lists are merged entry by entry instead of replaced.
+        merged.macros = merge_macros(self.macros, &base.macros, &mine.macros);
+        merged.recent_sites = self.recent_sites;
+        if mine.recent_sites != base.recent_sites {
+            for id in mine.recent_sites.iter().rev() {
+                merged.remember_site(id);
+            }
+        }
+        Ok(merged)
     }
 
     /// Uses defaults for malformed settings only after preserving the original bytes.
@@ -242,24 +278,30 @@ impl AppSettings {
         match Self::load(path) {
             Ok(settings) => Ok((settings, None)),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                let mut name = path.as_os_str().to_owned();
-                name.push(format!(".{}.broken", crate::fsutil::random_id()?));
-                let backup = std::path::PathBuf::from(name);
-                let mut source = std::fs::File::open(path)?;
-                let mut options = std::fs::OpenOptions::new();
-                options.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt as _;
-                    options.mode(0o600);
-                }
-                let mut dest = options.open(&backup)?;
-                std::io::copy(&mut source, &mut dest)?;
-                dest.sync_all()?;
+                let backup = Self::back_up(path)?;
                 Ok((Self::default(), Some(backup)))
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Copies a malformed settings file aside, under a name of its own.
+    fn back_up(path: &Path) -> io::Result<std::path::PathBuf> {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".{}.broken", crate::fsutil::random_id()?));
+        let backup = std::path::PathBuf::from(name);
+        let mut source = std::fs::File::open(path)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut dest = options.open(&backup)?;
+        std::io::copy(&mut source, &mut dest)?;
+        dest.sync_all()?;
+        Ok(backup)
     }
 
     /// Values brought into their valid ranges (hand-edited files).
@@ -274,6 +316,40 @@ impl AppSettings {
         self.reconnect_attempts = self.reconnect_attempts.clamp(Self::MIN_RECONNECT_ATTEMPTS, Self::MAX_RECONNECT_ATTEMPTS);
         self
     }
+}
+
+/// Copies the values that differ between `base` and `mine` into `latest`, key by key.
+fn apply_changes(latest: &mut toml::Table, base: &toml::Table, mine: &toml::Table) {
+    for (key, value) in mine {
+        let before = base.get(key);
+        if before == Some(value) {
+            continue;
+        }
+        match (latest.get_mut(key), before, value) {
+            (Some(toml::Value::Table(latest)), Some(toml::Value::Table(base)), toml::Value::Table(mine)) => {
+                apply_changes(latest, base, mine);
+            }
+            _ => {
+                latest.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// `latest` with the macros added, edited and deleted between `base` and `mine`. Macros are told
+/// apart by their names, which the macro dialog keeps unique.
+fn merge_macros(mut latest: Vec<Macro>, base: &[Macro], mine: &[Macro]) -> Vec<Macro> {
+    if latest == base {
+        return mine.to_vec();
+    }
+    latest.retain(|m| mine.iter().any(|o| o.name == m.name) || !base.iter().any(|o| o.name == m.name));
+    for m in mine.iter().filter(|m| !base.contains(m)) {
+        match latest.iter_mut().find(|o| o.name == m.name) {
+            Some(old) => old.clone_from(m),
+            None => latest.push(m.clone()),
+        }
+    }
+    latest
 }
 
 impl Default for AppSettings {
@@ -353,6 +429,110 @@ mod tests {
             assert!(super::AppSettings::load_preserving(&path).is_err());
         });
         assert_eq!(std::fs::read_to_string(path).unwrap(), "invalid = [");
+    }
+
+    fn macro_named(name: &str, script: &str) -> Macro {
+        Macro { name: name.into(), script: script.into() }
+    }
+
+    #[test]
+    fn stale_windows_keep_each_others_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let base = AppSettings::default();
+        base.save(&path).unwrap();
+        let mut a = AppSettings { font_size: 20.0, ..base.clone() };
+        a.clipboard.ctrl_v = true;
+        let mut b = AppSettings { toolbar: false, ..base.clone() };
+        b.clipboard.copy_on_select = true;
+        a.save_changes(&base, &path).unwrap();
+        b.save_changes(&base, &path).unwrap();
+        let saved = AppSettings::load(&path).unwrap();
+        assert_eq!((saved.font_size, saved.toolbar), (20.0, false));
+        assert!(saved.clipboard.ctrl_v && saved.clipboard.copy_on_select, "nested keys are merged one by one");
+        // The same setting changed in both: the last save wins, also back to a default.
+        AppSettings { font_size: 15.0, ..b.clone() }.save_changes(&AppSettings { font_size: 18.0, ..b.clone() }, &path).unwrap();
+        assert_eq!(AppSettings::load(&path).unwrap().font_size, 15.0);
+    }
+
+    #[test]
+    fn macros_of_stale_windows_are_merged_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let with = |macros: &[Macro]| AppSettings { macros: macros.to_vec(), ..Default::default() };
+        let (keep, gone) = (macro_named("keep", "1"), macro_named("gone", "1"));
+        let base = with(&[keep.clone(), gone.clone()]);
+        base.save(&path).unwrap();
+        with(&[keep.clone(), gone.clone(), macro_named("a", "1")]).save_changes(&base, &path).unwrap();
+        // Edits one, deletes one and adds one without knowing of "a".
+        let b = with(&[macro_named("keep", "2"), macro_named("b", "1")]);
+        b.save_changes(&base, &path).unwrap();
+        let merged = [macro_named("keep", "2"), macro_named("a", "1"), macro_named("b", "1")];
+        assert_eq!(AppSettings::load(&path).unwrap().macros, merged);
+        // A save of something else leaves the macros alone.
+        AppSettings { toolbar: false, ..b.clone() }.save_changes(&b, &path).unwrap();
+        assert_eq!(AppSettings::load(&path).unwrap().macros, merged);
+        // With no other window involved, the order is the user's.
+        let base = AppSettings::load(&path).unwrap();
+        let mut reordered = base.clone();
+        reordered.macros.reverse();
+        reordered.save_changes(&base, &path).unwrap();
+        assert_eq!(AppSettings::load(&path).unwrap().macros, reordered.macros);
+    }
+
+    #[test]
+    fn recent_sites_of_stale_windows_are_merged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let base = AppSettings { recent_sites: vec!["old".into()], ..Default::default() };
+        base.save(&path).unwrap();
+        for id in ["a", "b"] {
+            let mut window = base.clone();
+            window.remember_site(id);
+            window.save_changes(&base, &path).unwrap();
+        }
+        assert_eq!(AppSettings::load(&path).unwrap().recent_sites, ["b", "old", "a"]);
+        let mut many = base.clone();
+        for i in 0..AppSettings::MAX_RECENT {
+            many.remember_site(&i.to_string());
+        }
+        many.save_changes(&base, &path).unwrap();
+        assert_eq!(AppSettings::load(&path).unwrap().recent_sites, many.recent_sites);
+    }
+
+    #[test]
+    fn saving_waits_for_the_lock_and_leaves_the_file_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let base = AppSettings::default();
+        base.save(&path).unwrap();
+        let changed = AppSettings { toolbar: false, ..base.clone() };
+        let guard = crate::fsutil::lock_config(&path).unwrap();
+        assert_eq!(changed.save_changes(&base, &path).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(AppSettings::load(&path).unwrap(), base);
+        drop(guard);
+        changed.save_changes(&base, &path).unwrap();
+        assert_eq!(AppSettings::load(&path).unwrap(), changed);
+    }
+
+    #[test]
+    fn a_missing_or_malformed_file_gets_all_settings_of_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let base = AppSettings { font_size: 20.0, ..Default::default() };
+        let changed = AppSettings { toolbar: false, ..base.clone() };
+        changed.save_changes(&base, &path).unwrap();
+        assert_eq!(AppSettings::load(&path).unwrap(), changed);
+        std::fs::write(&path, "invalid = [").unwrap();
+        changed.save_changes(&base, &path).unwrap();
+        assert_eq!(AppSettings::load(&path).unwrap(), changed);
+        let backups: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "broken"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read_to_string(&backups[0]).unwrap(), "invalid = [");
     }
 
     #[test]

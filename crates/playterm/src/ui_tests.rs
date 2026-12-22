@@ -426,6 +426,24 @@ fn ssh_certificate_and_forwarding_options_are_saved_and_warn() {
 }
 
 #[test]
+fn settings_changed_in_two_windows_are_all_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = app(dir.path());
+    let mut second = app_from_config(dir.path());
+    let run = |window: &mut App, command| {
+        let ctx = window.ctx.clone();
+        window.state_mut().test_run(&ctx, command);
+        window.run_steps(2);
+        let saved = playterm_config::AppSettings::load(&dir.path().join("settings.toml")).unwrap();
+        (saved.toolbar, saved.status_bar)
+    };
+    assert_eq!(run(&mut first, Command::ToggleToolbar), (false, true));
+    assert_eq!(run(&mut second, Command::ToggleStatusBar), (false, false));
+    // The first window still shows its status bar, but did not change that setting.
+    assert_eq!(run(&mut first, Command::ToggleToolbar), (true, false));
+}
+
+#[test]
 fn settings_preview_then_cancel_or_keep() {
     let dir = tempfile::tempdir().unwrap();
     let mut harness = app(dir.path());
