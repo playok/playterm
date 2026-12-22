@@ -51,7 +51,11 @@ impl PlaytermApp {
 
     pub(super) fn save_settings(&mut self) {
         self.settings_unsaved = None;
-        let r = self.settings.save(&self.settings_path);
+        let r = self.settings.save_changes(&self.settings_saved, &self.settings_path);
+        // After a failure the changes stay pending for the next save.
+        if r.is_ok() {
+            self.settings_saved = self.settings.clone();
+        }
         self.report(t!("app.settings.could_not_save_the_settings"), r);
     }
 

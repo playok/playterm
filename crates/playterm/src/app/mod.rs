@@ -283,6 +283,8 @@ pub struct PlaytermApp {
     /// made from there replaces that prompt.
     dialog_target: Option<u64>,
     settings: AppSettings,
+    /// The settings as this window last loaded or saved them: a save writes what differs.
+    settings_saved: AppSettings,
     settings_path: PathBuf,
     /// Zoom changes not saved yet, and when the last one happened.
     settings_unsaved: Option<Instant>,
@@ -390,6 +392,7 @@ impl PlaytermApp {
             zmodem_questions: Vec::new(),
             upload_questions: Vec::new(),
             upload_last: None,
+            settings_saved: settings.clone(),
             settings,
             settings_path,
             settings_unsaved: None,
