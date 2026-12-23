@@ -7,7 +7,7 @@ use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term};
-use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor, StdSyncHandler};
 
 use crate::charset::{Charset, InputEncoder, OutputDecoder};
 use crate::detect::Detector;
@@ -92,6 +92,13 @@ impl AutoDetect {
     }
 }
 
+/// The emulator's options: `scrollback` lines of history, and a cursor that blinks until a
+/// program asks for another one (alacritty's own default is steady).
+fn term_config(scrollback: usize) -> Config {
+    let default_cursor_style = CursorStyle { shape: CursorShape::Block, blinking: true };
+    Config { scrolling_history: scrollback, default_cursor_style, ..Config::default() }
+}
+
 /// One emulated terminal screen plus its wire-charset conversion.
 pub struct Terminal {
     term: Term<Listener>,
@@ -123,10 +130,9 @@ impl Terminal {
     pub fn new(cols: usize, rows: usize, charset: Charset, scrollback: usize) -> Self {
         let (tx, rx) = mpsc::channel();
         let size = Size { cols: cols.max(2), rows: rows.max(1) };
-        let config = Config { scrolling_history: scrollback, ..Config::default() };
         let listener = Listener(tx);
         let mut terminal = Self {
-            term: Term::new(config, &size, listener.clone()),
+            term: Term::new(term_config(scrollback), &size, listener.clone()),
             parser: Processor::new(),
             guard: OscGuard::default(),
             keyboard: KeyboardTracker::default(),
@@ -273,8 +279,7 @@ impl Terminal {
     /// Redraws the screen from scratch: `prefix` (the earlier screen), then the recorded output.
     fn rebuild(&mut self, prefix: &str, segments: Vec<Segment>) {
         let mut kept = self.channel_events();
-        let config = Config { scrolling_history: self.scrollback, ..Config::default() };
-        self.term = Term::new(config, &self.size, self.listener.clone());
+        self.term = Term::new(term_config(self.scrollback), &self.size, self.listener.clone());
         self.parser = Processor::new();
         self.guard = OscGuard::default();
         self.keyboard = KeyboardTracker::default();
@@ -343,6 +348,12 @@ impl Terminal {
              \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l",
         );
         self.feed_local(&format!("\x1b[{};{}H", cursor.line.0 + 1, cursor.column.0 + 1));
+    }
+
+    /// Whether the cursor should blink: programs choose with DECSCUSR (`CSI Ps SP q`) or
+    /// `CSI ? 12 h/l`; it blinks while they have not.
+    pub fn cursor_blinking(&self) -> bool {
+        self.term.cursor_style().blinking
     }
 
     /// Active keyboard encoding modes (`APP_CURSOR`, Kitty keyboard protocol, `modifyOtherKeys`).
@@ -481,7 +492,7 @@ impl Terminal {
     pub fn set_scrollback(&mut self, lines: usize) {
         self.scrollback = lines;
         // This also re-announces the current title, which leaves the tab title unchanged.
-        self.term.set_options(Config { scrolling_history: lines, ..Config::default() });
+        self.term.set_options(term_config(lines));
     }
 
     /// Drains pending terminal events, translating them for the host application.
@@ -819,6 +830,35 @@ mod tests {
         let after = t.keyboard_mode();
         assert!(!after.kitty_disambiguate());
         assert_eq!(after.modify_other_keys, crate::ModifyOtherKeys::Off);
+    }
+
+    #[test]
+    fn programs_choose_whether_the_cursor_blinks() {
+        let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+        assert!(t.cursor_blinking(), "blinks until a program says otherwise");
+        for (style, blinks) in [(2, false), (1, true), (4, false), (3, true), (6, false), (5, true), (2, false), (0, true)] {
+            t.feed(format!("\x1b[{style} q").as_bytes());
+            assert_eq!(t.cursor_blinking(), blinks, "CSI {style} SP q");
+        }
+        t.feed(b"\x1b[?12l");
+        assert!(!t.cursor_blinking());
+        t.feed(b"\x1b[?12h");
+        assert!(t.cursor_blinking());
+    }
+
+    #[test]
+    fn the_cursor_still_blinks_after_the_scrollback_setting_changes() {
+        let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+        t.set_scrollback(1000);
+        assert!(t.cursor_blinking());
+    }
+
+    #[test]
+    fn the_cursor_still_blinks_after_a_charset_redraw() {
+        let mut t = Terminal::new(30, 5, Charset::Auto, 100);
+        t.feed(&cp949("환영합니다\r\n"));
+        assert_eq!(t.detected_charset(), Some(Charset::Cp949));
+        assert!(t.cursor_blinking());
     }
 
     #[test]

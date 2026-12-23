@@ -735,6 +735,9 @@ aliases = []
 "dialogs.zmodem_transfer_in_progress" = "A ZMODEM transfer is already in progress."
 "settings_dialog.links" = "Links"
 "settings_dialog.only_http_and_https_links_open_in_the_browser" = "Only http and https addresses open, in the default browser. Hold the key and point at a link to see it underlined with its address."
+"settings_dialog.cursor" = "Cursor"
+"settings_dialog.cursor_blinks" = "Blinking cursor"
+"settings_dialog.programs_can_ask_for_a_steady_cursor" = "Programs such as vim can still ask for a steady cursor. When off, the cursor never blinks."
 
 "settings_dialog.auto_reconnect" = "Auto reconnect"
 "settings_dialog.reconnect_when_a_connection_drops" = "Reconnect when a connection drops"

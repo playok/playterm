@@ -263,6 +263,8 @@ pub struct Session {
     pub auth: Option<PendingAuth>,
     /// IME composition in progress (not yet sent).
     pub preedit: String,
+    /// When the cursor last started a blink, lit (egui time): on input and on focus.
+    pub blink_since: f64,
     /// Fractional wheel scroll not yet applied, in pixels.
     pub scroll_accum: f32,
     /// Clipboard text the remote side asked us to store (OSC 52).
@@ -378,6 +380,7 @@ impl Session {
             host_key: None,
             auth: None,
             preedit: String::new(),
+            blink_since: 0.0,
             scroll_accum: 0.0,
             clipboard_store: None,
             pending_paste: None,

@@ -121,6 +121,7 @@ impl Section {
             Section::Terminal => {
                 draft.scrollback = d.scrollback;
                 draft.clickable_links = d.clickable_links;
+                draft.cursor_blink = d.cursor_blink;
             }
             Section::Clipboard => {
                 draft.clipboard = d.clipboard;
@@ -235,6 +236,7 @@ impl SettingsDialog {
                 }
                 Section::Terminal => {
                     self.scrollback_row(ui);
+                    self.cursor_row(ui);
                     self.links_row(ui);
                 }
                 Section::Clipboard => self.clipboard_rows(ui),
@@ -264,6 +266,14 @@ impl SettingsDialog {
             );
             hint(ui, t!("settings_dialog.past_output_kept_for_each_tab"));
         });
+        ui.end_row();
+    }
+
+    /// Whether the terminal cursor blinks (#334).
+    fn cursor_row(&mut self, ui: &mut egui::Ui) {
+        ui.label(t!("settings_dialog.cursor"));
+        ui.checkbox(&mut self.draft.cursor_blink, t!("settings_dialog.cursor_blinks"))
+            .on_hover_text(t!("settings_dialog.programs_can_ask_for_a_steady_cursor"));
         ui.end_row();
     }
 
@@ -687,6 +697,7 @@ mod section_tests {
             font_size: 22.0,
             scrollback: 1234,
             clickable_links: false,
+            cursor_blink: false,
             macros: vec![playterm_config::Macro { name: "deploy".into(), script: "ls".into() }],
             recent_sites: vec!["site".into()],
             skipped_update: "9.9.9".into(),
@@ -703,6 +714,7 @@ mod section_tests {
         Section::Terminal.reset(&mut s);
         assert_eq!(s.scrollback, AppSettings::default().scrollback);
         assert!(s.clickable_links, "links back on with the terminal section");
+        assert!(s.cursor_blink, "and so is the blinking cursor");
         assert_eq!(s.macros.len(), 1);
     }
 }

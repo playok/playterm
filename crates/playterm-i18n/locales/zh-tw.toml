@@ -736,6 +736,9 @@ aliases = ["zh-hant"]
 "dialogs.zmodem_transfer_in_progress" = "已有 ZMODEM 傳輸正在進行中。"
 "settings_dialog.links" = "連結"
 "settings_dialog.only_http_and_https_links_open_in_the_browser" = "只用預設瀏覽器開啟 http 和 https 位址。按住該鍵並將指標移到連結上，會顯示底線和位址。"
+"settings_dialog.cursor" = "游標"
+"settings_dialog.cursor_blinks" = "游標閃爍"
+"settings_dialog.programs_can_ask_for_a_steady_cursor" = "vim 等程式仍可要求游標不閃爍。關閉後游標一律不閃爍。"
 
 "settings_dialog.auto_reconnect" = "自動重新連線"
 "settings_dialog.reconnect_when_a_connection_drops" = "連線中斷時重新連線"

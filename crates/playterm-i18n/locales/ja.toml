@@ -736,6 +736,9 @@ aliases = []
 "dialogs.zmodem_transfer_in_progress" = "ZMODEM転送がすでに進行中です。"
 "settings_dialog.links" = "リンク"
 "settings_dialog.only_http_and_https_links_open_in_the_browser" = "http・https のアドレスだけを既定のブラウザーで開きます。キーを押したままリンクにポインターを合わせると、下線とアドレスが表示されます。"
+"settings_dialog.cursor" = "カーソル"
+"settings_dialog.cursor_blinks" = "カーソルを点滅させる"
+"settings_dialog.programs_can_ask_for_a_steady_cursor" = "vim などのプログラムが点滅しないカーソルを要求した場合は点滅しません。オフにすると常に点滅しません。"
 
 "settings_dialog.auto_reconnect" = "自動再接続"
 "settings_dialog.reconnect_when_a_connection_drops" = "接続が切れたら再接続"

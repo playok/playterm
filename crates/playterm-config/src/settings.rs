@@ -166,6 +166,8 @@ pub struct AppSettings {
     pub option_as_meta: bool,
     /// Ctrl+click (Cmd+click on macOS) opens http(s) links in the terminal in the browser.
     pub clickable_links: bool,
+    /// The terminal cursor blinks, unless the program asks for a steady one.
+    pub cursor_blink: bool,
     /// Named command sequences run in a tab (Tools → Macros), in menu order.
     pub macros: Vec<Macro>,
 }
@@ -380,6 +382,7 @@ impl Default for AppSettings {
             recent_sites: Vec::new(),
             option_as_meta: true,
             clickable_links: true,
+            cursor_blink: true,
             macros: Vec::new(),
         }
     }
@@ -581,6 +584,7 @@ mod tests {
             recent_sites: vec!["w1".into()],
             option_as_meta: false,
             clickable_links: false,
+            cursor_blink: false,
             macros: vec![Macro { name: "점검".into(), script: "show version\n@wait #\nshow ip int brief".into() }],
         };
         s.save(&path).unwrap();
@@ -599,6 +603,7 @@ mod tests {
         assert_eq!(older.reconnect_attempts, AppSettings::DEFAULT_RECONNECT_ATTEMPTS);
         assert_eq!(AppSettings::load(&path).unwrap().clipboard, ClipboardKeys::default());
         assert!(AppSettings::load(&path).unwrap().clickable_links, "older files: links open with Ctrl+click");
+        assert!(AppSettings::load(&path).unwrap().cursor_blink, "older files: the cursor blinks");
         assert_eq!(AppSettings::load(&path).unwrap().ui_theme, UiTheme::System, "the system's light or dark by default");
         std::fs::write(&path, "ui_theme = \"dark\"\n").unwrap();
         assert_eq!(AppSettings::load(&path).unwrap().ui_theme, UiTheme::Dark, "a choice made is kept");
