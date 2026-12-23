@@ -284,6 +284,8 @@ Connection commands connect in that tab, and the prompt comes back when the conn
       and last 3 characters (line breaks shown as ⏎, tabs as →), so copying the wrong range is noticed right away.
 - **Status bar** (bottom of the window, View → Status bar): connection state, target, encoding, logging indicator,
   terminal size (columns×rows), data received/sent on this connection (↓/↑, bytes after decryption), Caps Lock and Num Lock.
+- **Blinking cursor** (Tools → Settings → Terminal, on by default): the cursor stays visible while you type and stops blinking when another window has
+  the focus. Programs that ask for a steady or blinking cursor (DECSCUSR, as vim can) get it; with the setting off it never blinks.
 - **Open links** (Tools → Settings → Terminal, on by default): **Ctrl+click** (Cmd+click on macOS) opens an `http://` or `https://` address in the
   terminal in the default browser. Hold the key and point at it to see it underlined, with a hand cursor and the address. Addresses wrapped onto the
   next row are read whole, a trailing period, comma or closing bracket is left out, and OSC 8 hyperlinks (`ls --hyperlink`, …) open too.

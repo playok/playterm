@@ -25,6 +25,7 @@ impl PlaytermApp {
             // Only macOS offers the choice (Option also types accented letters there).
             alt_is_meta: !cfg!(target_os = "macos") || self.settings.option_as_meta,
             clickable_links: self.settings.clickable_links,
+            cursor_blink: self.settings.cursor_blink,
         }
     }
 

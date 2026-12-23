@@ -735,6 +735,9 @@ aliases = []
 "dialogs.zmodem_transfer_in_progress" = "이미 ZMODEM 전송이 진행 중입니다."
 "settings_dialog.links" = "링크"
 "settings_dialog.only_http_and_https_links_open_in_the_browser" = "http·https 주소만 기본 브라우저로 엽니다. 키를 누른 채 링크에 마우스를 올리면 밑줄과 주소가 보입니다."
+"settings_dialog.cursor" = "커서"
+"settings_dialog.cursor_blinks" = "커서 깜빡임"
+"settings_dialog.programs_can_ask_for_a_steady_cursor" = "vim 같은 프로그램이 고정 커서를 요청하면 깜빡이지 않습니다. 끄면 항상 고정됩니다."
 
 "settings_dialog.auto_reconnect" = "자동 재접속"
 "settings_dialog.reconnect_when_a_connection_drops" = "연결이 끊기면 다시 연결"

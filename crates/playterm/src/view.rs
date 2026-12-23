@@ -1,5 +1,7 @@
 //! Terminal widget: paints the grid and turns keyboard/IME/wheel input into session input.
 
+use std::time::Duration;
+
 use eframe::egui::{self, Color32, Event, EventFilter, FontFamily, FontId, ImeEvent, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use playterm_config::ClipboardKeys;
 use playterm_i18n::{t, tr};
@@ -24,6 +26,8 @@ pub struct ViewStyle {
     pub alt_is_meta: bool,
     /// Ctrl+click (Cmd+click on macOS) opens the http(s) link under the pointer (#251).
     pub clickable_links: bool,
+    /// The cursor blinks, unless the program asks for a steady one (#334).
+    pub cursor_blink: bool,
 }
 
 /// A recently connected site, as the start screen lists it.
@@ -166,9 +170,14 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, autofocus: bool, style: &V
     if let Some(report) = mouse::focus(mode, has_focus).filter(|_| has_focus != session.mouse.last_focus) {
         session.send_bytes(report.to_vec());
     }
+    let now = ui.input(|i| i.time);
+    if has_focus != session.mouse.last_focus {
+        session.blink_since = now;
+    }
     session.mouse.last_focus = has_focus;
 
     output.focused = response.has_focus();
+    let was_composing = !session.preedit.is_empty();
     if focused {
         handle_keyboard(ui, session, &style.clipboard, style.alt_is_meta, &mut output.inputs);
     }
@@ -226,7 +235,17 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, autofocus: bool, style: &V
         Some(bar) => bar.visible_matches(&session.terminal),
         None => Vec::new(),
     };
-    paint(ui, session, area, rect, cell, focused, style, &matches, link.as_ref());
+    // The cursor stays on screen while typing, pasting and composing.
+    if was_composing || !session.preedit.is_empty() || !output.inputs.is_empty() {
+        session.blink_since = now;
+    }
+    let mut cursor_lit = true;
+    if has_focus && style.cursor_blink && cursor_can_blink(session) {
+        let (lit, next) = blink_phase(now - session.blink_since);
+        cursor_lit = lit;
+        ui.ctx().request_repaint_after(next);
+    }
+    paint(ui, session, area, rect, cell, focused, cursor_lit, style, &matches, link.as_ref());
     if session.start_screen && session.state == SessionState::Local {
         output.command = output.command.or(start_screen(ui, rect, style));
     }
@@ -248,6 +267,27 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, autofocus: bool, style: &V
         });
     }
     output
+}
+
+/// How long a blinking cursor stays lit, then dark, in seconds (as in Windows).
+const BLINK_SECS: f64 = 0.53;
+
+/// Whether the cursor is lit `elapsed` seconds into its blinking, and the time until that changes.
+fn blink_phase(elapsed: f64) -> (bool, Duration) {
+    let elapsed = elapsed.max(0.0);
+    let phase = (elapsed / BLINK_SECS).floor();
+    (phase % 2.0 == 0.0, Duration::from_secs_f64(((phase + 1.0) * BLINK_SECS - elapsed).max(0.0)))
+}
+
+/// Whether there is a cursor to blink: the program shows one and did not ask for a steady one,
+/// no composition is drawn in its place, and the view is not scrolled into the history. Otherwise
+/// nothing needs redrawing.
+fn cursor_can_blink(session: &Session) -> bool {
+    let term = session.terminal.term();
+    session.terminal.cursor_blinking()
+        && term.mode().contains(TermMode::SHOW_CURSOR)
+        && term.grid().display_offset() == 0
+        && session.preedit.is_empty()
 }
 
 fn handle_keyboard(ui: &egui::Ui, session: &mut Session, keys: &ClipboardKeys, alt_is_meta: bool, inputs: &mut Vec<UserInput>) {
@@ -923,6 +963,7 @@ fn paint(
     rect: Rect,
     cell: CellSize,
     focused: bool,
+    cursor_lit: bool,
     style: &ViewStyle,
     matches: &[SearchMatch],
     link: Option<&Link>,
@@ -942,7 +983,7 @@ fn paint(
     let cursor = content.cursor;
     let cursor_row = cursor.point.line.0 + offset;
     let cursor_col = cursor.point.column.0;
-    let cursor_visible = cursor.shape != CursorShape::Hidden && content.mode.contains(TermMode::SHOW_CURSOR);
+    let cursor_visible = cursor_lit && cursor.shape != CursorShape::Hidden && content.mode.contains(TermMode::SHOW_CURSOR);
     let block_cursor = focused && cursor_visible && cursor.shape == CursorShape::Block && session.preedit.is_empty();
 
     let mut frame = Frame {
@@ -1063,6 +1104,7 @@ mod start_screen_tests {
             recent: vec![RecentSite { id: "a".into(), name: long.into(), protocol: playterm_net::Protocol::Ssh }],
             alt_is_meta: false,
             clickable_links: true,
+            cursor_blink: true,
         };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, 400.0));
         let mut texts = Vec::new();
@@ -1099,6 +1141,7 @@ mod start_screen_tests {
             recent,
             alt_is_meta: false,
             clickable_links: true,
+            cursor_blink: true,
         };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, 220.0));
         for _ in 0..3 {
@@ -1124,6 +1167,7 @@ mod start_screen_tests {
             recent,
             alt_is_meta: false,
             clickable_links: true,
+            cursor_blink: true,
         };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, height));
         let mut n = 0;
@@ -1172,6 +1216,7 @@ mod link_tests {
             recent: Vec::new(),
             alt_is_meta: false,
             clickable_links: links,
+            cursor_blink: true,
         };
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
         let frame = |events: Vec<Event>, session: &mut Session| {
@@ -1224,5 +1269,143 @@ mod link_tests {
         assert!(c.opened.is_empty());
         assert_ne!(c.cursor, egui::CursorIcon::PointingHand);
         assert!(c.selected);
+    }
+}
+
+#[cfg(test)]
+mod blink_tests {
+    use super::*;
+
+    /// When the view gets the focus, in egui time.
+    const START: f64 = 10.0;
+
+    struct Tab {
+        ctx: egui::Context,
+        session: Session,
+        style: ViewStyle,
+        window_focused: bool,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Drawn {
+        /// The cursor is on screen.
+        lit: bool,
+        /// Milliseconds until the view wants to be drawn again (`None`: not by itself).
+        next: Option<u128>,
+    }
+
+    impl Tab {
+        /// A focused tab at `START`, its screen cleared and `output` shown.
+        fn new(blink: bool, output: &[u8]) -> Self {
+            let setup = crate::session::TermSetup { palette: playterm_term::Palette::default(), scrollback: 100 };
+            let mut session = Session::local(1, 80, 24, &setup);
+            session.start_screen = false;
+            let style = ViewStyle {
+                font_size: 14.0,
+                selection: Color32::BLUE,
+                clipboard: ClipboardKeys::default(),
+                recent: Vec::new(),
+                alt_is_meta: false,
+                clickable_links: true,
+                cursor_blink: blink,
+            };
+            let mut tab = Self { ctx: egui::Context::default(), session, style, window_focused: true };
+            tab.frame(0.0, Vec::new());
+            tab.session.terminal.feed(b"\x1b[2J\x1b[H");
+            tab.session.terminal.feed(output);
+            for _ in 0..3 {
+                tab.frame(0.0, Vec::new());
+            }
+            tab
+        }
+
+        /// Draws the tab `after` seconds from `START`.
+        fn frame(&mut self, after: f64, events: Vec<Event>) -> Drawn {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0))),
+                time: Some(START + after),
+                focused: self.window_focused,
+                events,
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_ui(input, |ui| {
+                show(ui, &mut self.session, true, &self.style);
+            });
+            out.textures_delta.clear();
+            let color = c32(self.session.terminal.palette().cursor(self.session.terminal.term().colors()));
+            // Filled, or the outline of a view without the focus.
+            let lit = out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == color || r.stroke.color == color));
+            let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            Drawn { lit, next: (delay != Duration::MAX).then(|| (delay.as_secs_f64() * 1000.0).round() as u128) }
+        }
+    }
+
+    const STEADY: Drawn = Drawn { lit: true, next: None };
+
+    #[test]
+    fn the_cursor_goes_dark_and_comes_back() {
+        for shape in ["", "\x1b[3 q", "\x1b[5 q"] {
+            let mut tab = Tab::new(true, shape.as_bytes());
+            assert_eq!(tab.frame(0.1, Vec::new()), Drawn { lit: true, next: Some(430) }, "{shape:?}");
+            assert_eq!(tab.frame(0.6, Vec::new()), Drawn { lit: false, next: Some(460) }, "{shape:?}");
+            assert_eq!(tab.frame(1.1, Vec::new()), Drawn { lit: true, next: Some(490) }, "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn typing_keeps_the_cursor_lit() {
+        let mut tab = Tab::new(true, b"");
+        assert!(tab.frame(0.6, vec![Event::Text("a".into())]).lit);
+        assert!(tab.frame(1.1, Vec::new()).lit, "a full half-period from the key press");
+        assert!(!tab.frame(1.2, Vec::new()).lit);
+    }
+
+    #[test]
+    fn the_setting_turns_blinking_off() {
+        // Also when the program asks for a blinking cursor.
+        for output in ["", "\x1b[1 q"] {
+            assert_eq!(Tab::new(false, output.as_bytes()).frame(0.6, Vec::new()), STEADY, "{output:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_can_ask_for_a_steady_cursor() {
+        assert_eq!(Tab::new(true, b"\x1b[2 q").frame(0.6, Vec::new()), STEADY);
+    }
+
+    #[test]
+    fn a_hidden_cursor_does_not_wake_the_view() {
+        assert_eq!(Tab::new(true, b"\x1b[?25l").frame(0.6, Vec::new()), Drawn { lit: false, next: None });
+    }
+
+    #[test]
+    fn the_history_is_read_without_blinking() {
+        let mut tab = Tab::new(true, "line\r\n".repeat(60).as_bytes());
+        tab.session.terminal.scroll_lines(5);
+        assert_eq!(tab.frame(0.6, Vec::new()).next, None);
+    }
+
+    #[test]
+    fn the_cursor_is_steady_while_another_window_has_the_focus() {
+        let mut tab = Tab::new(true, b"");
+        tab.window_focused = false;
+        tab.frame(0.6, Vec::new());
+        assert_eq!(tab.frame(0.7, Vec::new()), STEADY);
+        // Back again: lit first.
+        tab.window_focused = true;
+        assert_eq!(tab.frame(5.9, Vec::new()), Drawn { lit: true, next: Some(530) });
+    }
+
+    #[test]
+    fn composing_does_not_blink_and_ends_lit() {
+        let preedit = |text: &str| vec![Event::Ime(ImeEvent::Preedit { text: text.into(), active_range_chars: None })];
+        let mut tab = Tab::new(true, b"");
+        tab.frame(0.1, preedit("하"));
+        tab.frame(0.2, Vec::new()); // egui draws once more after an event
+        assert_eq!(tab.frame(0.6, Vec::new()).next, None);
+        // The composition is cancelled: nothing was typed.
+        assert!(tab.frame(5.9, preedit("")).lit);
+        assert!(tab.frame(6.4, Vec::new()).lit);
+        assert!(!tab.frame(6.5, Vec::new()).lit);
     }
 }
