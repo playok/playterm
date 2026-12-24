@@ -284,6 +284,9 @@ Connection commands connect in that tab, and the prompt comes back when the conn
       and last 3 characters (line breaks shown as ⏎, tabs as →), so copying the wrong range is noticed right away.
 - **Status bar** (bottom of the window, View → Status bar): connection state, target, encoding, logging indicator,
   terminal size (columns×rows), data received/sent on this connection (↓/↑, bytes after decryption), Caps Lock and Num Lock.
+- **Cursor shape and color** (Tools → Settings → Terminal): a block (the default), box, underline, middle line, vertical bar or X mark, in the theme's color
+  or one of your own. A shape (DECSCUSR) or color (OSC 12) a program asks for is used instead; the shape is yours again once a full-screen program quits or
+  the connection ends.
 - **Blinking cursor** (Tools → Settings → Terminal, on by default): the cursor stays visible while you type and stops blinking when another window has
   the focus. Programs that ask for a steady or blinking cursor (DECSCUSR, as vim can) get it; with the setting off it never blinks.
 - **Open links** (Tools → Settings → Terminal, on by default): **Ctrl+click** (Cmd+click on macOS) opens an `http://` or `https://` address in the

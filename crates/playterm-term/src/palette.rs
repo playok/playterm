@@ -184,6 +184,12 @@ impl Palette {
 
         Self { table }
     }
+
+    /// This palette with another cursor color than the theme's.
+    pub fn with_cursor(mut self, cursor: Rgb) -> Self {
+        self.table[NamedColor::Cursor as usize] = cursor;
+        self
+    }
 }
 
 fn dim(c: Rgb) -> Rgb {
@@ -270,6 +276,19 @@ mod tests {
         assert_eq!(Theme::effective("auto", false).name, Theme::AUTO_LIGHT);
         assert_eq!(Theme::effective("Dracula", false).name, "Dracula");
         assert!(THEMES.iter().any(|t| t.name == Theme::AUTO_LIGHT), "the light pick exists");
+    }
+
+    #[test]
+    fn the_cursor_color_can_be_chosen() {
+        let orange = Rgb { r: 0xFF, g: 0x8C, b: 0 };
+        let p = Palette::default().with_cursor(orange);
+        let mut colors = Colors::default();
+        assert_eq!(p.cursor(&colors), orange);
+        assert_eq!(p.foreground(&colors), Palette::default().foreground(&colors), "nothing else changes");
+        // A program's own choice (OSC 12) still wins.
+        let green = Rgb { r: 0, g: 0xFF, b: 0 };
+        colors[NamedColor::Cursor] = Some(green);
+        assert_eq!(p.cursor(&colors), green);
     }
 
     #[test]

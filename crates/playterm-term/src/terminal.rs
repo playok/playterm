@@ -92,25 +92,30 @@ impl AutoDetect {
     }
 }
 
+/// The cursor shape while no program has asked for one: DECSCUSR has no hollow block, so this
+/// is never a program's choice (see [`Terminal::requested_cursor`]).
+const UNREQUESTED: CursorShape = CursorShape::HollowBlock;
+
 /// The emulator's options: `scrollback` lines of history, and a cursor that blinks until a
 /// program asks for another one (alacritty's own default is steady).
 fn term_config(scrollback: usize) -> Config {
-    let default_cursor_style = CursorStyle { shape: CursorShape::Block, blinking: true };
+    let default_cursor_style = CursorStyle { shape: UNREQUESTED, blinking: true };
     Config { scrolling_history: scrollback, default_cursor_style, ..Config::default() }
 }
 
-/// Starts the cursor blinking again (`CSI ? 12 h`), the default of [`term_config`].
-const BLINK: &[u8] = b"\x1b[?12h";
+/// Gives the cursor back to the user's settings (`CSI 0 SP q`): its shape, and blinking, the
+/// default of [`term_config`].
+const OWN_CURSOR: &[u8] = b"\x1b[0 q";
 
-/// Feeds `utf8` to the emulator, and has the cursor blink again after each of `alt_screen_exits`:
+/// Feeds `utf8` to the emulator, and gives the cursor back after each of `alt_screen_exits`:
 /// the `cnorm` vi sends on the way in stops the blinking, and nothing it sends on the way out
-/// starts it again (#337). It goes in right there, between two sequences, not after `utf8`,
+/// starts it again (#337); a shape a full-screen program asked for ends with it too (#339). It goes in right there, between two sequences, not after `utf8`,
 /// which may end inside a sequence or go on with a prompt that asks for a steady cursor.
 fn advance_screen(parser: &mut Processor<StdSyncHandler>, term: &mut Term<Listener>, utf8: &[u8], alt_screen_exits: &[usize]) {
     let mut done = 0;
     for &exit in alt_screen_exits {
         parser.advance(term, &utf8[done..exit]);
-        parser.advance(term, BLINK);
+        parser.advance(term, OWN_CURSOR);
         done = exit;
     }
     parser.advance(term, &utf8[done..]);
@@ -352,8 +357,8 @@ impl Terminal {
 
     /// Turns off what a remote program may have left on: alternate screen, origin mode and
     /// scroll region, line-drawing character set, insert mode, application keys, mouse
-    /// reporting, bracketed paste, extended keyboard protocols, hidden or steady cursor, colors.
-    /// The cursor stays where it is.
+    /// reporting, bracketed paste, extended keyboard protocols, the cursor's look and color, text
+    /// colors. The cursor stays where it is.
     pub fn reset_modes(&mut self) {
         self.keyboard.reset();
         // Back to the normal screen first; that also restores its cursor.
@@ -361,7 +366,7 @@ impl Terminal {
         let cursor = self.term.grid().cursor.point;
         // Origin mode and the scroll region reset move the cursor home, so put it back after.
         self.feed_local(
-            "\x1b[?6l\x1b[r\x1b(B\x0f\x1b[4l\x1b[?7h\x1b[?12h\x1b[?25h\x1b[0m\x1b[?1l\x1b>\x1b[?2004l\
+            "\x1b[?6l\x1b[r\x1b(B\x0f\x1b[4l\x1b[?7h\x1b[0 q\x1b]112\x07\x1b[?25h\x1b[0m\x1b[?1l\x1b>\x1b[?2004l\
              \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l",
         );
         self.feed_local(&format!("\x1b[{};{}H", cursor.line.0 + 1, cursor.column.0 + 1));
@@ -371,6 +376,11 @@ impl Terminal {
     /// `CSI ? 12 h/l`; it blinks while they have not, and again once a full-screen one has quit.
     pub fn cursor_blinking(&self) -> bool {
         self.term.cursor_style().blinking
+    }
+
+    /// The cursor shape the program asked for (DECSCUSR), or `None` to show the user's.
+    pub fn requested_cursor(&self) -> Option<CursorShape> {
+        Some(self.term.cursor_style().shape).filter(|&shape| shape != UNREQUESTED)
     }
 
     /// Active keyboard encoding modes (`APP_CURSOR`, Kitty keyboard protocol, `modifyOtherKeys`).
@@ -914,6 +924,43 @@ mod tests {
         t.feed(&cp949("환영합니다\r\n"));
         assert_eq!(t.detected_charset(), Some(Charset::Cp949));
         assert!(t.cursor_blinking());
+    }
+
+    #[test]
+    fn programs_choose_the_cursor_shape_until_they_give_it_back() {
+        let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+        assert_eq!(t.requested_cursor(), None, "nobody asked");
+        for (style, shape) in [(1, CursorShape::Block), (2, CursorShape::Block), (4, CursorShape::Underline), (5, CursorShape::Beam)] {
+            t.feed(format!("\x1b[{style} q").as_bytes());
+            assert_eq!(t.requested_cursor(), Some(shape), "CSI {style} SP q");
+        }
+        t.feed(b"\x1b[0 q");
+        assert_eq!(t.requested_cursor(), None);
+        // Blinking is not a shape.
+        t.feed(b"\x1b[?12l");
+        assert_eq!(t.requested_cursor(), None);
+    }
+
+    #[test]
+    fn the_cursor_shape_of_a_full_screen_program_goes_with_it() {
+        let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+        t.feed(b"\x1b[?1049h\x1b[6 q");
+        assert_eq!(t.requested_cursor(), Some(CursorShape::Beam));
+        t.feed(b"\x1b[?1049l$ ");
+        assert_eq!(t.requested_cursor(), None);
+        assert!(t.cursor_blinking());
+        // The shell's own request right behind it counts.
+        t.feed(b"\x1b[?1049h\x1b[2 q\x1b[?1049l\x1b[6 q$ ");
+        assert_eq!(t.requested_cursor(), Some(CursorShape::Beam));
+    }
+
+    #[test]
+    fn the_cursor_is_the_users_again_after_the_connection_ends() {
+        let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+        t.feed(b"\x1b[6 q\x1b]12;#00ff00\x07");
+        t.reset_modes();
+        assert_eq!(t.requested_cursor(), None);
+        assert_eq!(t.palette().cursor(t.term().colors()), Palette::default().cursor(&Default::default()));
     }
 
     #[test]

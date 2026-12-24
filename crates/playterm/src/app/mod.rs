@@ -333,8 +333,8 @@ pub struct PlaytermApp {
     modal_was_open: bool,
     /// Closes a tooltip a dialog opened over (see `tooltips`).
     tooltip_reset: crate::tooltips::TooltipReset,
-    /// The terminal scheme the open tabs were last given.
-    palette_theme: &'static str,
+    /// The terminal scheme and cursor color the open tabs were last given.
+    palette_shown: Option<(&'static str, playterm_config::CursorColor)>,
 }
 
 impl PlaytermApp {
@@ -413,7 +413,7 @@ impl PlaytermApp {
             dark: true,
             modal_was_open: false,
             tooltip_reset: Default::default(),
-            palette_theme: "",
+            palette_shown: None,
         };
         // Development builds (cargo run) are not replaced by releases unless asked.
         if app.settings.check_updates && !cfg!(debug_assertions) {

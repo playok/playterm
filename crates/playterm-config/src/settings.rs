@@ -25,6 +25,61 @@ impl UiTheme {
     pub const ALL: [UiTheme; 3] = [UiTheme::System, UiTheme::Dark, UiTheme::Light];
 }
 
+/// What the terminal cursor looks like while the program has not asked for a shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorLook {
+    #[default]
+    Block,
+    /// The outline of a block.
+    Box,
+    Underline,
+    /// A line through the middle of the cell, like `-`.
+    Dash,
+    /// A vertical line at the left of the cell.
+    Bar,
+    /// An X over the cell.
+    Cross,
+}
+
+impl CursorLook {
+    pub const ALL: [CursorLook; 6] =
+        [CursorLook::Block, CursorLook::Box, CursorLook::Underline, CursorLook::Dash, CursorLook::Bar, CursorLook::Cross];
+}
+
+/// The color of the terminal cursor: `"theme"` or `"#rrggbb"` in the file. Anything else is read
+/// as the theme's, so a slip in this one value does not put all settings back to their defaults.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum CursorColor {
+    /// The cursor color of the terminal's color theme.
+    #[default]
+    Theme,
+    Custom([u8; 3]),
+}
+
+impl From<String> for CursorColor {
+    fn from(text: String) -> Self {
+        let hex = text.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        match hex.and_then(|h| u32::from_str_radix(h, 16).ok()) {
+            Some(rgb) => {
+                let [_, r, g, b] = rgb.to_be_bytes();
+                CursorColor::Custom([r, g, b])
+            }
+            None => CursorColor::Theme,
+        }
+    }
+}
+
+impl From<CursorColor> for String {
+    fn from(color: CursorColor) -> Self {
+        match color {
+            CursorColor::Theme => "theme".into(),
+            CursorColor::Custom([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
+        }
+    }
+}
+
 /// How the site manager lists the sites.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -168,6 +223,8 @@ pub struct AppSettings {
     pub clickable_links: bool,
     /// The terminal cursor blinks, unless the program asks for a steady one.
     pub cursor_blink: bool,
+    pub cursor_look: CursorLook,
+    pub cursor_color: CursorColor,
     /// Named command sequences run in a tab (Tools → Macros), in menu order.
     pub macros: Vec<Macro>,
 }
@@ -383,6 +440,8 @@ impl Default for AppSettings {
             option_as_meta: true,
             clickable_links: true,
             cursor_blink: true,
+            cursor_look: CursorLook::default(),
+            cursor_color: CursorColor::default(),
             macros: Vec::new(),
         }
     }
@@ -585,6 +644,8 @@ mod tests {
             option_as_meta: false,
             clickable_links: false,
             cursor_blink: false,
+            cursor_look: CursorLook::Cross,
+            cursor_color: CursorColor::Custom([0xff, 0x8c, 0x00]),
             macros: vec![Macro { name: "점검".into(), script: "show version\n@wait #\nshow ip int brief".into() }],
         };
         s.save(&path).unwrap();
@@ -610,6 +671,15 @@ mod tests {
         std::fs::write(&path, "[clipboard]\ncopy_on_select = true\n").unwrap();
         let keys = AppSettings::load(&path).unwrap().clipboard;
         assert!(keys.copy_on_select && keys.ctrl_shift_c, "keys left out keep their defaults");
+
+        std::fs::write(&path, "cursor_look = \"bar\"\ncursor_color = \"#FF8C00\"\n").unwrap();
+        let s = AppSettings::load(&path).unwrap();
+        assert_eq!((s.cursor_look, s.cursor_color), (CursorLook::Bar, CursorColor::Custom([0xff, 0x8c, 0x00])));
+        for slip in ["", "orange", "#ff8c0", "#ff8c0g", "#ff8c000", "#+f8c00", "#한글"] {
+            std::fs::write(&path, format!("scrollback = 1234\ncursor_color = \"{slip}\"\n")).unwrap();
+            let s = AppSettings::load(&path).unwrap();
+            assert_eq!((s.cursor_color, s.scrollback), (CursorColor::Theme, 1234), "{slip:?}");
+        }
 
         std::fs::write(&path, "font_size = \"big\"").unwrap();
         assert!(AppSettings::load(&path).is_err());
