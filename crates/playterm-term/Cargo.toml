@@ -10,7 +10,7 @@ alacritty_terminal = "0.26.0"
 chrono = "0.4.45"
 encoding_rs = "0.8.44"
 memchr = "2.8.4"
-playterm-i18n = { version = "0.8.9", path = "../playterm-i18n" }
+playterm-i18n = { version = "0.9.0", path = "../playterm-i18n" }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
