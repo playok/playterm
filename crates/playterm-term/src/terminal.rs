@@ -99,6 +99,23 @@ fn term_config(scrollback: usize) -> Config {
     Config { scrolling_history: scrollback, default_cursor_style, ..Config::default() }
 }
 
+/// Starts the cursor blinking again (`CSI ? 12 h`), the default of [`term_config`].
+const BLINK: &[u8] = b"\x1b[?12h";
+
+/// Feeds `utf8` to the emulator, and has the cursor blink again after each of `alt_screen_exits`:
+/// the `cnorm` vi sends on the way in stops the blinking, and nothing it sends on the way out
+/// starts it again (#337). It goes in right there, between two sequences, not after `utf8`,
+/// which may end inside a sequence or go on with a prompt that asks for a steady cursor.
+fn advance_screen(parser: &mut Processor<StdSyncHandler>, term: &mut Term<Listener>, utf8: &[u8], alt_screen_exits: &[usize]) {
+    let mut done = 0;
+    for &exit in alt_screen_exits {
+        parser.advance(term, &utf8[done..exit]);
+        parser.advance(term, BLINK);
+        done = exit;
+    }
+    parser.advance(term, &utf8[done..]);
+}
+
 /// One emulated terminal screen plus its wire-charset conversion.
 pub struct Terminal {
     term: Term<Listener>,
@@ -193,7 +210,7 @@ impl Terminal {
         for reply in self.keyboard.advance(utf8, true) {
             self.listener.send_event(Event::PtyWrite(reply));
         }
-        self.parser.advance(&mut self.term, utf8);
+        advance_screen(&mut self.parser, &mut self.term, utf8, self.keyboard.alt_screen_exits());
         if let Some(e) = log_error {
             self.fail_log(e);
         }
@@ -230,7 +247,7 @@ impl Terminal {
         }
         let utf8 = self.guard.filter(text.as_bytes());
         let _ = self.keyboard.advance(utf8, false);
-        self.parser.advance(&mut self.term, utf8);
+        advance_screen(&mut self.parser, &mut self.term, utf8, self.keyboard.alt_screen_exits());
     }
 
     /// Switches the wire charset (when a tab connects to a different host). With
@@ -287,18 +304,18 @@ impl Terminal {
         let log = self.log.take();
         let prefix_utf8 = self.guard.filter(prefix.as_bytes());
         let _ = self.keyboard.advance(prefix_utf8, false);
-        self.parser.advance(&mut self.term, prefix_utf8);
+        advance_screen(&mut self.parser, &mut self.term, prefix_utf8, self.keyboard.alt_screen_exits());
         for segment in segments {
             match segment {
                 Segment::Remote(bytes) => {
                     let utf8 = self.guard.filter(self.decoder.decode(&bytes));
                     let _ = self.keyboard.advance(utf8, false);
-                    self.parser.advance(&mut self.term, utf8);
+                    advance_screen(&mut self.parser, &mut self.term, utf8, self.keyboard.alt_screen_exits());
                 }
                 Segment::Local(text) => {
                     let utf8 = self.guard.filter(text.as_bytes());
                     let _ = self.keyboard.advance(utf8, false);
-                    self.parser.advance(&mut self.term, utf8);
+                    advance_screen(&mut self.parser, &mut self.term, utf8, self.keyboard.alt_screen_exits());
                 }
             }
         }
@@ -335,8 +352,8 @@ impl Terminal {
 
     /// Turns off what a remote program may have left on: alternate screen, origin mode and
     /// scroll region, line-drawing character set, insert mode, application keys, mouse
-    /// reporting, bracketed paste, extended keyboard protocols, hidden cursor, colors. The cursor
-    /// stays where it is.
+    /// reporting, bracketed paste, extended keyboard protocols, hidden or steady cursor, colors.
+    /// The cursor stays where it is.
     pub fn reset_modes(&mut self) {
         self.keyboard.reset();
         // Back to the normal screen first; that also restores its cursor.
@@ -344,14 +361,14 @@ impl Terminal {
         let cursor = self.term.grid().cursor.point;
         // Origin mode and the scroll region reset move the cursor home, so put it back after.
         self.feed_local(
-            "\x1b[?6l\x1b[r\x1b(B\x0f\x1b[4l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1l\x1b>\x1b[?2004l\
+            "\x1b[?6l\x1b[r\x1b(B\x0f\x1b[4l\x1b[?7h\x1b[?12h\x1b[?25h\x1b[0m\x1b[?1l\x1b>\x1b[?2004l\
              \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l",
         );
         self.feed_local(&format!("\x1b[{};{}H", cursor.line.0 + 1, cursor.column.0 + 1));
     }
 
     /// Whether the cursor should blink: programs choose with DECSCUSR (`CSI Ps SP q`) or
-    /// `CSI ? 12 h/l`; it blinks while they have not.
+    /// `CSI ? 12 h/l`; it blinks while they have not, and again once a full-screen one has quit.
     pub fn cursor_blinking(&self) -> bool {
         self.term.cursor_style().blinking
     }
@@ -843,6 +860,59 @@ mod tests {
         t.feed(b"\x1b[?12l");
         assert!(!t.cursor_blinking());
         t.feed(b"\x1b[?12h");
+        assert!(t.cursor_blinking());
+    }
+
+    /// What vi sends with TERM=xterm-256color, between two shell prompts: its `cnorm` stops the
+    /// blinking, and nothing on the way out starts it again (#337).
+    const VI_SESSION: &[u8] = b"$ vi\r\n\x1b[?1049h\x1b[?12h\x1b[?12l\x1b[?25h~\x1b[?1049l\x1b[?25h$ ";
+
+    #[test]
+    fn the_cursor_is_steady_in_vi_and_blinks_again_after_it() {
+        let quit = VI_SESSION.windows(8).position(|w| w == b"\x1b[?1049l").unwrap();
+        let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+        t.feed(&VI_SESSION[..quit]);
+        assert!(!t.cursor_blinking(), "vi asked for a steady cursor");
+        t.feed(&VI_SESSION[quit..]);
+        assert!(t.cursor_blinking());
+    }
+
+    #[test]
+    fn the_cursor_blinks_again_after_vi_however_the_output_is_cut() {
+        for cut in 0..=VI_SESSION.len() {
+            let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+            t.feed(&VI_SESSION[..cut]);
+            t.feed(&VI_SESSION[cut..]);
+            assert!(t.cursor_blinking(), "cut at {cut}");
+            assert_eq!(row_text(&t, 1), "$", "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn a_shell_that_asks_for_a_steady_cursor_after_vi_gets_it() {
+        // The prompt often arrives together with the end of vi, or in one synchronized update.
+        for prompt in [&b"\x1b[?1049l\x1b[2 q$ "[..], b"\x1b[?2026h\x1b[?1049l\x1b[2 q$ \x1b[?2026l"] {
+            let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+            t.feed(b"\x1b[?1049h\x1b[?12l");
+            t.feed(prompt);
+            assert!(!t.cursor_blinking());
+        }
+    }
+
+    #[test]
+    fn the_cursor_blinks_again_after_the_connection_ends() {
+        let mut t = Terminal::new(20, 5, Charset::Utf8, 100);
+        t.feed(b"\x1b[?12l");
+        t.reset_modes();
+        assert!(t.cursor_blinking());
+    }
+
+    #[test]
+    fn the_cursor_blinks_after_vi_and_a_charset_redraw() {
+        let mut t = Terminal::new(30, 5, Charset::Auto, 100);
+        t.feed(VI_SESSION);
+        t.feed(&cp949("환영합니다\r\n"));
+        assert_eq!(t.detected_charset(), Some(Charset::Cp949));
         assert!(t.cursor_blinking());
     }
 
