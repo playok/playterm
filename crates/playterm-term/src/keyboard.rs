@@ -3,6 +3,9 @@
 //! - Kitty keyboard protocol (`CSI > flags u`, `CSI < n u`, `CSI = flags ; mode u`, `CSI ? u`)
 //!   with bounded primary / alternate screen stacks.
 //! - xterm `modifyOtherKeys` (`CSI > 4 ; level m`, `CSI ? 4 m`).
+//!
+//! It also notes where the output leaves the alternate screen, for `Terminal` to undo what the
+//! full-screen program left behind.
 
 use alacritty_terminal::vte::{Params, Parser, Perform};
 
@@ -60,11 +63,13 @@ pub(crate) struct KeyboardTracker {
     state: KeyboardState,
     /// Whether `parser` is known to be in its ground state, where only ESC starts a sequence.
     ground: bool,
+    /// See [`Self::alt_screen_exits`].
+    alt_screen_exits: Vec<usize>,
 }
 
 impl Default for KeyboardTracker {
     fn default() -> Self {
-        Self { parser: Parser::new(), state: KeyboardState::default(), ground: true }
+        Self { parser: Parser::new(), state: KeyboardState::default(), ground: true, alt_screen_exits: Vec::new() }
     }
 }
 
@@ -78,6 +83,7 @@ impl KeyboardTracker {
     pub(crate) fn advance(&mut self, bytes: &[u8], emit_replies: bool) -> Vec<String> {
         self.state.emit_replies = emit_replies;
         self.state.replies.clear();
+        self.alt_screen_exits.clear();
         // In vte's ground state only ESC starts a sequence, and the text in between means
         // nothing here: while the parser is known to be there, skip ahead to the next ESC. Each
         // sequence is parsed up to its dispatch, which leaves the parser in ground again.
@@ -92,14 +98,24 @@ impl KeyboardTracker {
                 }
             }
             self.state.dispatched = false;
+            let was_alt = self.state.alt_screen;
             let parsed = self.parser.advance_until_terminated(&mut self.state, rest);
             rest = &rest[parsed..];
             self.ground = self.state.dispatched;
+            if was_alt && !self.state.alt_screen {
+                self.alt_screen_exits.push(bytes.len() - rest.len());
+            }
             if rest.is_empty() {
                 break;
             }
         }
         std::mem::take(&mut self.state.replies)
+    }
+
+    /// Where the bytes last given to [`Self::advance`] left the alternate screen: the offsets just
+    /// after those sequences, in order.
+    pub(crate) fn alt_screen_exits(&self) -> &[usize] {
+        &self.alt_screen_exits
     }
 
     pub(crate) fn kitty_flags(&self) -> u8 {
