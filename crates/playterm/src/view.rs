@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, Event, EventFilter, FontFamily, FontId, ImeEvent, Pos2, Rect, Sense, Shape, Stroke, Vec2};
-use playterm_config::ClipboardKeys;
+use playterm_config::{ClipboardKeys, CursorLook};
 use playterm_i18n::{t, tr};
 use playterm_term::{Cell, CursorShape, Flags, Link, Point, Rgb, SearchMatch, SelectionType, Side, TermMode};
 
@@ -12,7 +12,7 @@ use crate::input::{is_printable_key, key_bytes, paste_bytes};
 use crate::mouse::{self, MouseAction, MouseButton, MouseMods};
 use crate::search_bar::{self, BarAction};
 use crate::session::{Session, SessionState};
-use crate::{boxdraw, clipboard, toast};
+use crate::{boxdraw, clipboard, cursor, toast};
 
 /// How the terminal is drawn (from the app settings).
 #[derive(Clone, Debug)]
@@ -28,6 +28,8 @@ pub struct ViewStyle {
     pub clickable_links: bool,
     /// The cursor blinks, unless the program asks for a steady one (#334).
     pub cursor_blink: bool,
+    /// The cursor while the program has not asked for a shape (#339).
+    pub cursor_look: CursorLook,
 }
 
 /// A recently connected site, as the start screen lists it.
@@ -984,7 +986,15 @@ fn paint(
     let cursor_row = cursor.point.line.0 + offset;
     let cursor_col = cursor.point.column.0;
     let cursor_visible = cursor_lit && cursor.shape != CursorShape::Hidden && content.mode.contains(TermMode::SHOW_CURSOR);
-    let block_cursor = focused && cursor_visible && cursor.shape == CursorShape::Block && session.preedit.is_empty();
+    let look = match session.terminal.requested_cursor() {
+        Some(CursorShape::Underline) => CursorLook::Underline,
+        Some(CursorShape::Beam) => CursorLook::Bar,
+        Some(_) => CursorLook::Block,
+        None => style.cursor_look,
+    };
+    let block_cursor = focused && cursor_visible && look == CursorLook::Block && session.preedit.is_empty();
+    // A block at the end of the selection is left out of it.
+    let selection_cursor = if look == CursorLook::Block { CursorShape::Block } else { CursorShape::Beam };
 
     let mut frame = Frame {
         painter: &painter,
@@ -1009,9 +1019,9 @@ fn paint(
         let width = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
 
         let (fg, bg) = palette.cell_colors(cell, colors);
-        let selected = selection.is_some_and(|s| s.contains_cell(&indexed, cursor.point, cursor.shape));
+        let selected = selection.is_some_and(|s| s.contains_cell(&indexed, cursor.point, selection_cursor));
         let (fg, bg) = if block_cursor && row == cursor_row && col == cursor_col {
-            (c32(bg), Some(cursor_color))
+            (cursor::text_color(cursor_color, c32(bg)), Some(cursor_color))
         } else if selected {
             (c32(fg), Some(style.selection))
         } else if matches.iter().any(|m| m.contains(&indexed.point)) {
@@ -1043,31 +1053,24 @@ fn paint(
     painter.extend(frame.backgrounds);
     painter.extend(frame.foregrounds);
 
+    // Both cells of a wide character.
+    let wide = term.grid()[cursor.point].flags.contains(Flags::WIDE_CHAR);
     let cursor_cell = Rect::from_min_size(
         Pos2::new(rect.min.x + cursor_col as f32 * cell.w, rect.min.y + cursor_row as f32 * cell.h),
-        Vec2::new(cell.w, cell.h),
+        Vec2::new(if wide { 2.0 * cell.w } else { cell.w }, cell.h),
     );
 
     if focused && !session.preedit.is_empty() {
         // Show the IME composition (e.g. a Hangul syllable being assembled) at the cursor.
-        let galley = painter.layout_no_wrap(session.preedit.clone(), FontId::monospace(style.font_size), c32(default_bg));
+        let text = cursor::text_color(cursor_color, c32(default_bg));
+        let galley = painter.layout_no_wrap(session.preedit.clone(), FontId::monospace(style.font_size), text);
         let preedit_rect = Rect::from_min_size(cursor_cell.min, Vec2::new(galley.size().x.max(cell.w), cell.h));
         painter.rect_filled(preedit_rect, 0.0, cursor_color);
-        painter.galley(cursor_cell.min, galley, c32(default_bg));
+        painter.galley(cursor_cell.min, galley, text);
     } else if cursor_visible && !block_cursor {
-        let stroke = Stroke::new(1.0, cursor_color);
-        match cursor.shape {
-            CursorShape::Beam => {
-                painter.rect_filled(Rect::from_min_size(cursor_cell.min, Vec2::new(2.0, cell.h)), 0.0, cursor_color);
-            }
-            CursorShape::Underline => {
-                let min = Pos2::new(cursor_cell.min.x, cursor_cell.max.y - 2.0);
-                painter.rect_filled(Rect::from_min_size(min, Vec2::new(cell.w, 2.0)), 0.0, cursor_color);
-            }
-            _ => {
-                painter.rect_stroke(cursor_cell.shrink(0.5), 0.0, stroke, egui::StrokeKind::Inside);
-            }
-        }
+        // A block is hollow in a view without the focus.
+        let look = if look == CursorLook::Block { CursorLook::Box } else { look };
+        cursor::draw(&painter, look, cursor_cell, cursor_color);
     }
 }
 
@@ -1105,6 +1108,7 @@ mod start_screen_tests {
             alt_is_meta: false,
             clickable_links: true,
             cursor_blink: true,
+            cursor_look: CursorLook::Block,
         };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, 400.0));
         let mut texts = Vec::new();
@@ -1142,6 +1146,7 @@ mod start_screen_tests {
             alt_is_meta: false,
             clickable_links: true,
             cursor_blink: true,
+            cursor_look: CursorLook::Block,
         };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, 220.0));
         for _ in 0..3 {
@@ -1168,6 +1173,7 @@ mod start_screen_tests {
             alt_is_meta: false,
             clickable_links: true,
             cursor_blink: true,
+            cursor_look: CursorLook::Block,
         };
         let pane = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(300.0, height));
         let mut n = 0;
@@ -1217,6 +1223,7 @@ mod link_tests {
             alt_is_meta: false,
             clickable_links: links,
             cursor_blink: true,
+            cursor_look: CursorLook::Block,
         };
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
         let frame = |events: Vec<Event>, session: &mut Session| {
@@ -1284,6 +1291,8 @@ mod blink_tests {
         session: Session,
         style: ViewStyle,
         window_focused: bool,
+        /// The shapes of the last frame.
+        drawn: Vec<Shape>,
     }
 
     #[derive(Debug, PartialEq)]
@@ -1308,8 +1317,9 @@ mod blink_tests {
                 alt_is_meta: false,
                 clickable_links: true,
                 cursor_blink: blink,
+                cursor_look: CursorLook::Block,
             };
-            let mut tab = Self { ctx: egui::Context::default(), session, style, window_focused: true };
+            let mut tab = Self { ctx: egui::Context::default(), session, style, window_focused: true, drawn: Vec::new() };
             tab.frame(0.0, Vec::new());
             tab.session.terminal.feed(b"\x1b[2J\x1b[H");
             tab.session.terminal.feed(output);
@@ -1317,6 +1327,11 @@ mod blink_tests {
                 tab.frame(0.0, Vec::new());
             }
             tab
+        }
+
+        fn shapes(&mut self, after: f64) -> Vec<Shape> {
+            self.frame(after, Vec::new());
+            std::mem::take(&mut self.drawn)
         }
 
         /// Draws the tab `after` seconds from `START`.
@@ -1332,11 +1347,77 @@ mod blink_tests {
                 show(ui, &mut self.session, true, &self.style);
             });
             out.textures_delta.clear();
+            self.drawn = out.shapes.iter().map(|s| s.shape.clone()).collect();
             let color = c32(self.session.terminal.palette().cursor(self.session.terminal.term().colors()));
             // Filled, or the outline of a view without the focus.
             let lit = out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == color || r.stroke.color == color));
             let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
             Drawn { lit, next: (delay != Duration::MAX).then(|| (delay.as_secs_f64() * 1000.0).round() as u128) }
+        }
+    }
+
+    /// What is drawn in the cursor's color with `look` set and `output` shown: its kind, and where
+    /// in the cursor's cell (left, top, right, bottom; 1.0 is one cell).
+    fn cursor(look: CursorLook, output: &str, focused: bool) -> Vec<(&'static str, [f32; 4])> {
+        let mut tab = Tab::new(false, output.as_bytes());
+        tab.style.cursor_look = look;
+        tab.window_focused = focused;
+        tab.frame(0.1, Vec::new());
+        let shapes = tab.shapes(0.2);
+        let cell = cell_size(&tab.ctx, tab.style.font_size);
+        let at = tab.session.terminal.term().renderable_content().cursor.point;
+        let origin = Vec2::new(PADDING + at.column.0 as f32 * cell.w, PADDING + at.line.0 as f32 * cell.h);
+        let part = |r: Rect| {
+            let r = r.translate(-origin);
+            [r.left() / cell.w, r.top() / cell.h, r.right() / cell.w, r.bottom() / cell.h].map(|v| (v * 10.0).round() / 10.0)
+        };
+        let color = c32(tab.session.terminal.palette().cursor(tab.session.terminal.term().colors()));
+        shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Rect(r) if r.fill == color => Some(("fill", part(r.rect))),
+                Shape::Rect(r) if r.stroke.color == color => Some(("outline", part(r.rect))),
+                Shape::LineSegment { points, stroke } if stroke.color == color => {
+                    Some(("line", part(Rect::from_two_pos(points[0], points[1]))))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_cursor_has_the_shape_of_the_setting() {
+        let kinds = |look| cursor(look, "ab\x1b[D", true);
+        assert_eq!(kinds(CursorLook::Block), [("fill", [0.0, 0.0, 1.0, 1.0])]);
+        assert!(matches!(kinds(CursorLook::Box)[..], [("outline", [l, t, r, b])] if l < 0.2 && t < 0.2 && r > 0.8 && b > 0.8));
+        assert!(matches!(kinds(CursorLook::Underline)[..], [("fill", [0.0, t, 1.0, 1.0])] if t > 0.8));
+        assert!(matches!(kinds(CursorLook::Dash)[..], [("fill", [0.0, t, 1.0, b])] if t >= 0.4 && b <= 0.6));
+        assert!(matches!(kinds(CursorLook::Bar)[..], [("fill", [0.0, 0.0, r, 1.0])] if r < 0.4));
+        assert!(matches!(kinds(CursorLook::Cross)[..], [("line", _), ("line", _)]));
+    }
+
+    #[test]
+    fn a_program_that_asks_for_a_shape_gets_it() {
+        for (request, look) in [(2, CursorLook::Block), (4, CursorLook::Underline), (6, CursorLook::Bar)] {
+            let asked = cursor(CursorLook::Cross, &format!("\x1b[{request} q"), true);
+            assert_eq!(asked, cursor(look, "", true), "CSI {request} SP q");
+        }
+        assert_eq!(cursor(CursorLook::Cross, "\x1b[6 q\x1b[0 q", true), cursor(CursorLook::Cross, "", true));
+    }
+
+    #[test]
+    fn only_a_block_changes_without_the_focus() {
+        assert_eq!(cursor(CursorLook::Block, "", false), cursor(CursorLook::Box, "", true));
+        for look in [CursorLook::Box, CursorLook::Underline, CursorLook::Dash, CursorLook::Bar, CursorLook::Cross] {
+            assert_eq!(cursor(look, "", false), cursor(look, "", true), "{look:?}");
+        }
+    }
+
+    #[test]
+    fn the_cursor_is_as_wide_as_a_hangul_syllable() {
+        for look in [CursorLook::Block, CursorLook::Box, CursorLook::Underline, CursorLook::Dash, CursorLook::Cross] {
+            let drawn = cursor(look, "한\x1b[2D", true);
+            assert!(!drawn.is_empty() && drawn.iter().all(|(_, [_, _, right, _])| *right > 1.7), "{look:?}: {drawn:?}");
         }
     }
 

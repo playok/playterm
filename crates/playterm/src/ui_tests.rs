@@ -474,6 +474,50 @@ fn settings_preview_then_cancel_or_keep() {
 }
 
 #[test]
+fn the_cursor_is_chosen_in_the_settings() {
+    use playterm_config::{CursorColor, CursorLook};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("settings.toml"), "check_updates = false\nlanguage = \"ko\"\ncursor_color = \"#ff8c00\"\n").unwrap();
+    let mut harness = app_from_config(dir.path());
+    let color = |harness: &mut App| {
+        let terminal = &harness.state_mut().test_sessions()[0].terminal;
+        let c = terminal.palette().cursor(terminal.term().colors());
+        [c.r, c.g, c.b]
+    };
+    assert_eq!(color(&mut harness), [0xff, 0x8c, 0x00], "the saved color, in the first tab too");
+
+    // The theme's color and another shape, previewed at once; Cancel puts both back.
+    let open = |harness: &mut App| {
+        menu(harness, "도구", "설정…");
+        click(harness, "터미널");
+    };
+    let pick = |harness: &mut App, shown: &str, choice: &str| {
+        combo(harness, shown).click();
+        harness.run_steps(2);
+        click(harness, choice);
+    };
+    open(&mut harness);
+    pick(&mut harness, "직접 선택", "테마 색");
+    pick(&mut harness, "블록", "엑스 표시");
+    let theme = color(&mut harness);
+    assert_ne!(theme, [0xff, 0x8c, 0x00]);
+    assert_eq!(harness.state().test_settings().cursor_look, CursorLook::Cross);
+    click(&mut harness, "취소");
+    harness.run_steps(2);
+    assert_eq!(color(&mut harness), [0xff, 0x8c, 0x00]);
+    assert_eq!(harness.state().test_settings().cursor_look, CursorLook::Block);
+
+    // Kept with OK. A color of one's own starts from the one on screen.
+    open(&mut harness);
+    pick(&mut harness, "직접 선택", "테마 색");
+    pick(&mut harness, "테마 색", "직접 선택");
+    pick(&mut harness, "블록", "밑줄");
+    click(&mut harness, "확인");
+    let saved = playterm_config::AppSettings::load(&dir.path().join("settings.toml")).unwrap();
+    assert_eq!((saved.cursor_look, saved.cursor_color), (CursorLook::Underline, CursorColor::Custom(theme)));
+}
+
+#[test]
 fn macros_are_checked_saved_and_listed() {
     let dir = tempfile::tempdir().unwrap();
     let mut harness = app(dir.path());

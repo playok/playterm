@@ -1,10 +1,13 @@
 //! Applying and saving the settings, and the font size.
 
+use playterm_config::CursorColor;
+use playterm_term::Rgb;
+
 use super::*;
 
 impl PlaytermApp {
     pub(super) fn term_setup(&self) -> TermSetup {
-        TermSetup { palette: Palette::from_theme(self.terminal_theme()), scrollback: self.settings.scrollback }
+        TermSetup { palette: self.terminal_palette(), scrollback: self.settings.scrollback }
     }
 
     pub(super) fn view_style(&self) -> view::ViewStyle {
@@ -26,6 +29,7 @@ impl PlaytermApp {
             alt_is_meta: !cfg!(target_os = "macos") || self.settings.option_as_meta,
             clickable_links: self.settings.clickable_links,
             cursor_blink: self.settings.cursor_blink,
+            cursor_look: self.settings.cursor_look,
         }
     }
 
@@ -90,14 +94,23 @@ impl PlaytermApp {
         Theme::effective(&self.settings.theme, self.dark)
     }
 
+    /// The colors of that scheme, with the cursor's from the settings.
+    fn terminal_palette(&self) -> Palette {
+        let palette = Palette::from_theme(self.terminal_theme());
+        match self.settings.cursor_color {
+            CursorColor::Theme => palette,
+            CursorColor::Custom([r, g, b]) => palette.with_cursor(Rgb { r, g, b }),
+        }
+    }
+
     /// Follows the windows' look (also when the system switches it) and gives the open tabs
-    /// the scheme that goes with it.
+    /// the scheme that goes with it, and the cursor color of the settings.
     pub(super) fn sync_palettes(&mut self, ctx: &egui::Context) {
         self.dark = ctx.theme() == egui::Theme::Dark;
-        let theme = self.terminal_theme();
-        if self.palette_theme != theme.name {
-            self.palette_theme = theme.name;
-            let palette = Palette::from_theme(theme);
+        let shown = Some((self.terminal_theme().name, self.settings.cursor_color));
+        if self.palette_shown != shown {
+            self.palette_shown = shown;
+            let palette = self.terminal_palette();
             for s in &mut self.sessions {
                 s.terminal.set_palette(palette.clone());
             }

@@ -7,6 +7,7 @@ mod clip_keys;
 mod clipboard;
 mod compose_bar;
 mod console;
+mod cursor;
 mod dialogs;
 mod dock;
 mod file_icons;

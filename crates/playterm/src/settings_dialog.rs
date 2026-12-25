@@ -2,10 +2,11 @@
 //! the open tabs right away; Cancel puts the old settings back.
 
 use eframe::egui::{self, Color32, FontId, RichText, Sense, Vec2};
-use playterm_config::{AppSettings, Language, PreventSleep, UiTheme};
+use playterm_config::{AppSettings, CursorColor, CursorLook, Language, PreventSleep, UiTheme};
 use playterm_i18n::{t, tr};
 use playterm_term::{THEMES, Theme};
 
+use crate::cursor;
 use crate::fonts::{self, FontChoice};
 use crate::icon;
 use crate::local_fs;
@@ -56,6 +57,28 @@ fn swatch(ui: &mut egui::Ui, theme: &Theme) {
     for (i, hex) in theme.ansi[1..8].iter().chain([&theme.foreground]).enumerate() {
         let min = rect.min + Vec2::new(10.0 * (i + 1) as f32, 3.0);
         painter.rect_filled(egui::Rect::from_min_size(min, Vec2::new(8.0, 8.0)), 1.0, color(*hex));
+    }
+}
+
+/// The cursor on a character, in the terminal's colors.
+fn cursor_sample(ui: &mut egui::Ui, theme: &Theme, look: CursorLook, cursor_color: Color32) {
+    let font = FontId::monospace(15.0);
+    let cell = ui.fonts_mut(|f| Vec2::new(f.glyph_width(&font, 'M'), f.row_height(&font)));
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(3.0 * cell.x + 12.0, cell.y + 4.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 2.0, color(theme.background));
+    for (i, c) in ['a', 'b', 'c'].into_iter().enumerate() {
+        let at = egui::Rect::from_min_size(rect.min + Vec2::new(6.0 + i as f32 * cell.x, 2.0), cell);
+        let on_cursor = c == 'b';
+        let mut text = color(theme.foreground);
+        if on_cursor && look == CursorLook::Block {
+            cursor::draw(painter, look, at, cursor_color);
+            text = cursor::text_color(cursor_color, color(theme.background));
+        }
+        painter.text(at.min, egui::Align2::LEFT_TOP, c, font.clone(), text);
+        if on_cursor && look != CursorLook::Block {
+            cursor::draw(painter, look, at, cursor_color);
+        }
     }
 }
 
@@ -122,6 +145,8 @@ impl Section {
                 draft.scrollback = d.scrollback;
                 draft.clickable_links = d.clickable_links;
                 draft.cursor_blink = d.cursor_blink;
+                draft.cursor_look = d.cursor_look;
+                draft.cursor_color = d.cursor_color;
             }
             Section::Clipboard => {
                 draft.clipboard = d.clipboard;
@@ -236,7 +261,7 @@ impl SettingsDialog {
                 }
                 Section::Terminal => {
                     self.scrollback_row(ui);
-                    self.cursor_row(ui);
+                    self.cursor_rows(ui);
                     self.links_row(ui);
                 }
                 Section::Clipboard => self.clipboard_rows(ui),
@@ -269,12 +294,62 @@ impl SettingsDialog {
         ui.end_row();
     }
 
-    /// Whether the terminal cursor blinks (#334).
-    fn cursor_row(&mut self, ui: &mut egui::Ui) {
+    /// The terminal cursor: its shape and color (#339), and whether it blinks (#334).
+    fn cursor_rows(&mut self, ui: &mut egui::Ui) {
+        let theme = Theme::effective(&self.draft.theme, ui.visuals().dark_mode);
+        let name = |look: CursorLook| match look {
+            CursorLook::Block => t!("settings_dialog.cursor_block"),
+            CursorLook::Box => t!("settings_dialog.cursor_box"),
+            CursorLook::Underline => t!("settings_dialog.cursor_underline"),
+            CursorLook::Dash => t!("settings_dialog.cursor_dash"),
+            CursorLook::Bar => t!("settings_dialog.cursor_bar"),
+            CursorLook::Cross => t!("settings_dialog.cursor_cross"),
+        };
+        ui.label(t!("settings_dialog.cursor_shape"));
+        ui.horizontal(|ui| {
+            let shapes = egui::ComboBox::from_id_salt("cursor-look").width(200.0).selected_text(name(self.draft.cursor_look));
+            let shapes = shapes.show_ui(ui, |ui| {
+                for look in CursorLook::ALL {
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 16.0), Sense::hover());
+                        cursor::draw(ui.painter(), look, rect, ui.visuals().text_color());
+                        ui.selectable_value(&mut self.draft.cursor_look, look, name(look));
+                    });
+                }
+            });
+            shapes.response.on_hover_text(t!("settings_dialog.programs_can_ask_for_another_shape"));
+            cursor_sample(ui, theme, self.draft.cursor_look, self.cursor_color(theme));
+        });
+        ui.end_row();
+
+        ui.label(t!("settings_dialog.cursor_color"));
+        ui.horizontal(|ui| {
+            let (of_theme, own) = (t!("settings_dialog.cursor_theme_color"), t!("settings_dialog.cursor_own_color"));
+            let shown = if self.draft.cursor_color == CursorColor::Theme { of_theme } else { own };
+            egui::ComboBox::from_id_salt("cursor-color").width(200.0).selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.draft.cursor_color, CursorColor::Theme, of_theme);
+                // Starts from the color on screen.
+                let [r, g, b, _] = self.cursor_color(theme).to_array();
+                ui.selectable_value(&mut self.draft.cursor_color, CursorColor::Custom([r, g, b]), own);
+            });
+            if let CursorColor::Custom(rgb) = &mut self.draft.cursor_color {
+                ui.color_edit_button_srgb(rgb);
+            }
+        });
+        ui.end_row();
+
         ui.label(t!("settings_dialog.cursor"));
         ui.checkbox(&mut self.draft.cursor_blink, t!("settings_dialog.cursor_blinks"))
             .on_hover_text(t!("settings_dialog.programs_can_ask_for_a_steady_cursor"));
         ui.end_row();
+    }
+
+    /// The cursor's color as set here, with the terminal colors of `theme`.
+    fn cursor_color(&self, theme: &Theme) -> Color32 {
+        match self.draft.cursor_color {
+            CursorColor::Theme => color(theme.cursor),
+            CursorColor::Custom([r, g, b]) => Color32::from_rgb(r, g, b),
+        }
     }
 
     /// Ctrl+click (Cmd+click on macOS) on a link in the terminal (#251).
@@ -698,6 +773,8 @@ mod section_tests {
             scrollback: 1234,
             clickable_links: false,
             cursor_blink: false,
+            cursor_look: CursorLook::Cross,
+            cursor_color: CursorColor::Custom([1, 2, 3]),
             macros: vec![playterm_config::Macro { name: "deploy".into(), script: "ls".into() }],
             recent_sites: vec!["site".into()],
             skipped_update: "9.9.9".into(),
@@ -715,6 +792,7 @@ mod section_tests {
         assert_eq!(s.scrollback, AppSettings::default().scrollback);
         assert!(s.clickable_links, "links back on with the terminal section");
         assert!(s.cursor_blink, "and so is the blinking cursor");
+        assert_eq!((s.cursor_look, s.cursor_color), Default::default());
         assert_eq!(s.macros.len(), 1);
     }
 }
