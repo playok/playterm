@@ -53,11 +53,11 @@ pub fn matches(p: &SessionProfile, filter: &str) -> bool {
     filter.is_empty() || [&p.display_name(), &p.host, &p.username, &p.folder].iter().any(|s| s.to_lowercase().contains(&filter))
 }
 
-/// Sites matching `filter` (see [`matches`]), grouped by folder (top level first) and sorted
-/// by name within each folder.
+/// Sites matching `filter` (see [`matches`]), grouped by folder (top level first), within
+/// each folder in the order of the site list.
 pub fn grouped<'a>(store: &'a ProfileStore, filter: &str) -> Vec<(String, Vec<&'a SessionProfile>)> {
     let mut sorted: Vec<&SessionProfile> = store.profiles().iter().filter(|p| matches(p, filter)).collect();
-    sorted.sort_by_key(|p| p.display_name().to_lowercase());
+    sorted.sort_by_cached_key(|p| p.list_key());
     store
         .folders()
         .into_iter()

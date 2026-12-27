@@ -1852,3 +1852,45 @@ fn tc28_the_grid_ignores_a_folder_selected_in_the_tree() {
     assert_eq!(new_site_folder(&harness), "", "no site selected: the top level");
     assert!(list_row(&harness, "새 사이트").is_some(), "the new site's row at the top of the grid");
 }
+
+// --- Arranging the sites of a folder by drag and drop ---
+
+/// The names of the sites from top to bottom, as the site manager's tree shows them.
+fn rows_in_order(harness: &App, names: &[&str]) -> Vec<String> {
+    let mut rows: Vec<(f32, String)> = names.iter().map(|n| (tree_row(harness, n).y, (*n).to_owned())).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, n)| n).collect()
+}
+
+#[test]
+fn tc29_dragging_between_sites_puts_the_site_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("가", "운영"), ("나", "운영"), ("다", "운영"), ("라", "")], &["운영"]);
+    let names = ["가", "나", "다"];
+    assert_eq!(rows_in_order(&harness, &names), names);
+    // The upper half of a row: before it. Right of the name counts too.
+    let (from, to) = (tree_row(&harness, "다"), tree_row(&harness, "가") + egui::vec2(60.0, -5.0));
+    drag(&mut harness, from, to);
+    assert_eq!(rows_in_order(&harness, &names), ["다", "가", "나"]);
+    // The lower half of the last row: after it.
+    let (from, to) = (tree_row(&harness, "다"), tree_row(&harness, "나") + egui::vec2(0.0, 5.0));
+    drag(&mut harness, from, to);
+    assert_eq!(rows_in_order(&harness, &names), names);
+    // Into another folder, at that place.
+    let (from, to) = (tree_row(&harness, "라"), tree_row(&harness, "나") + egui::vec2(0.0, -5.0));
+    drag(&mut harness, from, to);
+    assert_eq!(folder_of(&harness, "라"), "운영");
+    assert_eq!(rows_in_order(&harness, &["가", "나", "다", "라"]), ["가", "라", "나", "다"]);
+}
+
+#[test]
+fn tc30_sites_are_not_arranged_while_searching() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = site_manager_with(dir.path(), &[("web1", ""), ("web2", "")], &[]);
+    type_into(&harness, &site_fields(&harness)[0], "web");
+    harness.run_steps(3);
+    let saved = std::fs::read_to_string(dir.path().join("sessions.toml")).unwrap();
+    let (from, to) = (tree_row(&harness, "web2"), tree_row(&harness, "web1") + egui::vec2(0.0, -5.0));
+    drag(&mut harness, from, to);
+    assert_eq!(std::fs::read_to_string(dir.path().join("sessions.toml")).unwrap(), saved);
+}

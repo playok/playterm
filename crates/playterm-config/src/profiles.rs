@@ -122,6 +122,9 @@ pub struct SessionProfile {
     pub name: String,
     /// Group shown in the session list; empty for top level.
     pub folder: String,
+    /// Place among the sites of its folder once these were arranged by hand; see [`Self::list_key`].
+    /// Kept by [`ProfileStore`]: saving a site does not change it.
+    pub order: Option<u32>,
     pub protocol: Protocol,
     pub host: String,
     pub proxy: String,
@@ -182,6 +185,7 @@ impl Default for SessionProfile {
             id: String::new(),
             name: String::new(),
             folder: String::new(),
+            order: None,
             protocol: Protocol::Ssh,
             host: String::new(),
             proxy: String::new(),
@@ -239,6 +243,12 @@ impl SessionProfile {
         } else {
             format!("{}@{}", self.username, self.host)
         }
+    }
+
+    /// Sorts the sites of a folder for lists: those arranged by hand first, in that order, then
+    /// the others by name.
+    pub fn list_key(&self) -> (u32, String) {
+        (self.order.unwrap_or(u32::MAX), self.display_name().to_lowercase())
     }
 
     /// The profile as TOML. Automatic-login literals are included as plain text.
@@ -448,6 +458,9 @@ impl ProfileStore {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "The site has no identifier; create it with SessionProfile::new"));
         }
         profile.folder = normalize_folder(&profile.folder);
+        // The place in the list belongs to the store: an editor's copy may be older than it, and
+        // it means nothing in another folder.
+        profile.order = self.get(&profile.id).filter(|p| p.folder == profile.folder).and_then(|p| p.order);
         match self.profiles.iter_mut().find(|p| p.id == profile.id) {
             Some(existing) => *existing = profile,
             None => self.profiles.push(profile),
@@ -572,6 +585,10 @@ impl ProfileStore {
         let parent = parent_folder(&path).to_owned();
         for p in &mut self.profiles {
             if in_folder(&p.folder, &path) {
+                // Its own sites go after those of the parent folder.
+                if p.folder == path {
+                    p.order = None;
+                }
                 p.folder = moved(&p.folder, &path, &parent);
             }
         }
@@ -603,10 +620,33 @@ impl ProfileStore {
         match self.profiles.iter_mut().find(|p| p.id == id) {
             Some(p) if p.folder != folder => {
                 p.folder = folder;
+                p.order = None;
                 Ok(())
             }
             _ => Ok(()),
         }
+    }
+
+    /// Puts site `id` into `folder` right before the site `before` (last if `None`, or if that
+    /// site is no longer there) and saves. The folder's sites keep this order from then on.
+    pub fn place_site(&mut self, id: &str, folder: &str, before: Option<&str>) -> io::Result<()> {
+        self.update(|store| store.place_site_in_memory(id, folder, before))
+    }
+
+    fn place_site_in_memory(&mut self, id: &str, folder: &str, before: Option<&str>) -> io::Result<()> {
+        let folder = normalize_folder(folder);
+        let Some(site) = self.profiles.iter().position(|p| p.id == id) else {
+            return Ok(());
+        };
+        let mut sites: Vec<usize> = (0..self.profiles.len()).filter(|&i| i != site && self.profiles[i].folder == folder).collect();
+        sites.sort_by_cached_key(|&i| self.profiles[i].list_key());
+        let at = before.and_then(|b| sites.iter().position(|&i| self.profiles[i].id == b)).unwrap_or(sites.len());
+        sites.insert(at, site);
+        self.profiles[site].folder = folder;
+        for (order, i) in (0..).zip(sites) {
+            self.profiles[i].order = Some(order);
+        }
+        Ok(())
     }
 
     /// Publish memory only after the complete transaction succeeds.
@@ -824,6 +864,43 @@ mod tests {
         store.move_site(&id, "빈 폴더").unwrap();
         assert_eq!(folder_of(&store, "lab"), "빈 폴더");
         assert_eq!(ProfileStore::load(&path).unwrap().folders(), store.folders());
+    }
+
+    #[test]
+    fn sites_keep_the_order_they_are_put_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.toml");
+        let mut store = ProfileStore::load(&path).unwrap();
+        for (name, folder) in [("c", "x"), ("a", "x"), ("b", "x"), ("z", "")] {
+            store.upsert(SessionProfile { name: name.into(), folder: folder.into(), ..SessionProfile::new().unwrap() }).unwrap();
+        }
+        let id = |s: &ProfileStore, name: &str| s.profiles().iter().find(|p| p.name == name).unwrap().id.clone();
+        let names = |s: &ProfileStore, folder: &str| {
+            let mut sites: Vec<_> = s.profiles().iter().filter(|p| p.folder == folder).collect();
+            sites.sort_by_key(|p| p.list_key());
+            sites.iter().map(|p| p.name.as_str()).collect::<String>()
+        };
+        assert_eq!(names(&store, "x"), "abc", "by name until arranged");
+        let (a, b, c, z) = (id(&store, "a"), id(&store, "b"), id(&store, "c"), id(&store, "z"));
+        let old_copy = store.get(&b).unwrap().clone();
+        store.place_site(&c, "x", Some(&a)).unwrap();
+        assert_eq!(names(&store, "x"), "cab");
+        store.place_site(&c, "x", None).unwrap();
+        assert_eq!(names(&store, "x"), "abc");
+        store.place_site(&z, "x", Some(&b)).unwrap();
+        assert_eq!(names(&ProfileStore::load(&path).unwrap(), "x"), "azbc", "from another folder, and saved");
+
+        // Saving an editor's older copy keeps the place; new and duplicated sites go last.
+        store.upsert(old_copy).unwrap();
+        assert_eq!(names(&store, "x"), "azbc");
+        store.upsert(SessionProfile { name: "0".into(), ..store.get(&a).unwrap().duplicate().unwrap() }).unwrap();
+        assert_eq!(names(&store, "x"), "azbc0");
+
+        // In another folder the old place means nothing.
+        store.move_site(&a, "").unwrap();
+        assert_eq!(store.get(&a).unwrap().order, None);
+        store.delete_folder("x").unwrap();
+        assert_eq!(names(&store, ""), "0abcz");
     }
 
     #[test]

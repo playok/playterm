@@ -507,6 +507,12 @@ impl PlaytermApp {
                 manager.refresh(&self.store, &|p| has_secret(&self.vault, p));
                 self.site_manager = Some(manager);
             }
+            SiteManagerResult::PlaceSite { id, folder, before } => {
+                let r = self.store.place_site(&id, &folder, before.as_deref());
+                self.report(t!("app.vault.could_not_move_the_site"), r);
+                manager.refresh(&self.store, &|p| has_secret(&self.vault, p));
+                self.site_manager = Some(manager);
+            }
             SiteManagerResult::MoveSite { id, folder } => {
                 let r = self.store.move_site(&id, &folder);
                 self.report(t!("app.vault.could_not_move_the_site"), r);
