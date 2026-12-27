@@ -71,6 +71,60 @@ fn drop_zone(ui: &egui::Ui, response: &egui::Response, folders: &[String], targe
     }
 }
 
+/// The change dropping site `id` at `gap` among the `sites` of `folder` makes (gap 0 is before
+/// the first site); `None` where it already is.
+fn place_result(id: &str, folder: &str, sites: &[&str], gap: usize) -> Option<SiteManagerResult> {
+    if sites.iter().position(|s| *s == id).is_some_and(|at| gap == at || gap == at + 1) {
+        return None;
+    }
+    let before = sites.get(gap).map(|s| (*s).to_owned());
+    Some(SiteManagerResult::PlaceSite { id: id.to_owned(), folder: folder.to_owned(), before })
+}
+
+/// Makes the row of site `index` of `folder` a place to drop a dragged site before (its upper
+/// half) or after (its lower half), with a line where the site would go. The whole width of the
+/// list counts, not only the name. Not while `filtered`: the sites between are not shown.
+fn site_drop_zone(
+    ui: &egui::Ui,
+    row: egui::Rect,
+    folder: &site_tree::Folder,
+    index: usize,
+    filtered: bool,
+    result: &mut SiteManagerResult,
+) {
+    let ctx = ui.ctx();
+    let Some(item) = egui::DragAndDrop::payload::<DragItem>(ctx) else {
+        return;
+    };
+    let DragItem::Site { id, .. } = &*item else {
+        return;
+    };
+    // Up to the middle of the space between rows, so that the line does not flicker there.
+    let margin = ui.spacing().item_spacing.y / 2.0;
+    let zone = egui::Rect::from_x_y_ranges(ui.max_rect().left()..=ui.clip_rect().right(), row.y_range().expand(margin));
+    let Some(pointer) = ctx.pointer_interact_pos().filter(|_| ui.rect_contains_pointer(zone)) else {
+        return;
+    };
+    if filtered {
+        ctx.set_cursor_icon(egui::CursorIcon::NotAllowed);
+        return;
+    }
+    let below = pointer.y > zone.center().y;
+    let sites: Vec<&str> = folder.sites.iter().map(|p| p.id.as_str()).collect();
+    let Some(change) = place_result(id, &folder.path, &sites, index + usize::from(below)) else {
+        return;
+    };
+    let y = if below { zone.bottom() } else { zone.top() };
+    let stroke = egui::Stroke::new(2.0, ui.visuals().selection.stroke.color);
+    let left = zone.left() + 4.0;
+    ui.painter().hline(left + 3.0..=zone.right() - 4.0, y, stroke);
+    ui.painter().circle_stroke(egui::pos2(left, y), 3.0, stroke);
+    if ctx.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(ctx);
+        *result = change;
+    }
+}
+
 /// The name of the dragged item next to the pointer.
 fn drag_ghost(ctx: &egui::Context) {
     let Some(item) = egui::DragAndDrop::payload::<DragItem>(ctx) else {
@@ -82,7 +136,8 @@ fn drag_ghost(ctx: &egui::Context) {
             .interactable(false)
             .fixed_pos(pos + egui::vec2(12.0, 12.0))
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(item.name()));
+                // On one line: a new area is narrow, and a wrapped name would cover the rows below.
+                egui::Frame::popup(ui.style()).show(ui, |ui| ui.add(egui::Label::new(item.name()).extend()));
             });
     }
     if ctx.output(|o| o.cursor_icon) != egui::CursorIcon::NotAllowed {
@@ -118,6 +173,12 @@ pub enum SiteManagerResult {
     MoveSite {
         id: String,
         folder: String,
+    },
+    /// Put a site into a folder before another site there (`None`: last).
+    PlaceSite {
+        id: String,
+        folder: String,
+        before: Option<String>,
     },
 }
 
@@ -645,7 +706,8 @@ impl SiteManager {
         if new_in == Some(folder.path.as_str()) {
             self.new_site_row(ui, true);
         }
-        for p in &folder.sites {
+        let filtered = !self.filter.trim().is_empty();
+        for (index, p) in folder.sites.iter().enumerate() {
             let selected = self.selected_site() == Some(p.id.as_str());
             // A folder selected after the site is what a new site goes in: only it is highlighted.
             let highlighted = selected && self.focus_folder.is_none();
@@ -669,6 +731,7 @@ impl SiteManager {
             if !selected || (!self.is_dirty() && self.unsaved.is_none()) {
                 response.dnd_set_drag_payload(DragItem::Site { id: p.id.clone(), name: p.display_name(), folder: p.folder.clone() });
             }
+            site_drop_zone(ui, response.rect, folder, index, filtered, result);
             self.site_response(response, p, selected, folders, next, result);
         }
     }
@@ -1004,6 +1067,21 @@ mod tests {
         assert_eq!(moved(&site("운영"), "개발").as_deref(), Some("a>개발"));
         assert_eq!(moved(&site("운영/웹"), "운영/웹"), None);
         assert_eq!(moved(&site(""), ""), None);
+    }
+
+    #[test]
+    fn site_goes_into_the_gap_it_is_dropped_on() {
+        let place = |id: &str, gap| match place_result(id, "운영", &["a", "b", "c"], gap) {
+            Some(SiteManagerResult::PlaceSite { before, .. }) => Some(before.unwrap_or_else(|| "end".into())),
+            None => None,
+            _ => panic!("unexpected result"),
+        };
+        assert_eq!(place("c", 0).as_deref(), Some("a"));
+        assert_eq!(place("a", 2).as_deref(), Some("c"));
+        assert_eq!(place("a", 3).as_deref(), Some("end"));
+        assert_eq!(place("other", 1).as_deref(), Some("b"));
+        // Both sides of the dragged site are where it already is.
+        assert_eq!((place("b", 1), place("b", 2)), (None, None));
     }
 
     #[test]

@@ -70,7 +70,7 @@ fn node<'f, 'a>(root: &'f mut Folder<'a>, path: &str) -> &'f mut Folder<'a> {
 
 fn sort(folder: &mut Folder) {
     folder.folders.sort_by_key(|f| f.name().to_lowercase());
-    folder.sites.sort_by_key(|p| p.display_name().to_lowercase());
+    folder.sites.sort_by_cached_key(|p| p.list_key());
     folder.folders.iter_mut().for_each(sort);
 }
 
