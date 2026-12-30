@@ -47,7 +47,7 @@ tokio-native-tls = "0.3"
 tokio-serial = "5.5.0"
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 zeroize = "1.9.1"
-ironrdp-rdpdr = "0.9"
+ironrdp-rdpdr = "0.10"
 ironrdp-svc = "0.10"
 ironrdp-mstsgu = { version = "0.1", features = ["native-tls"] }
 
