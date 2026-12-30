@@ -346,6 +346,7 @@ So long-running sessions are not dropped, set a **keep-alive** for each site (Si
 **Prevent sleep** (Settings → Prevent sleep): while a session is connected, Windows does not go to sleep from idleness and drop the connection.
 The default is "No sleep while connected"; you can also pick "Keep the screen on while connected" or "Off". While it is active the status bar shows `No sleep`.
 Closing the lid or choosing Sleep yourself still puts the PC to sleep.
+While a laptop's lid is closed and no external display is in use, this and the screen saver prevention below are paused; they resume when the lid is opened.
 
 **Prevent screen saver** (Tools menu, remembered for the next run): keeps the screen saver from starting, connected or not.
 The sleep-prevention signal cannot stop the screen saver, so when the PC has had no input for over 30 seconds playterm sends a zero-distance
