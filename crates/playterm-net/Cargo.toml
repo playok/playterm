@@ -53,7 +53,7 @@ ironrdp-mstsgu = { version = "0.1", features = ["native-tls"] }
 
 [target."cfg(windows)".dependencies]
 # The Windows clipboard and shared folders of RDP sessions.
-ironrdp-cliprdr-native = "0.9"
+ironrdp-cliprdr-native = "0.10"
 ironrdp-rdpdr-native = "0.9"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
