@@ -5021,7 +5021,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "playterm"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5056,7 +5056,7 @@ dependencies = [
 
 [[package]]
 name = "playterm-config"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -5075,7 +5075,7 @@ dependencies = [
 
 [[package]]
 name = "playterm-i18n"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "serde",
  "sys-locale",
@@ -5084,7 +5084,7 @@ dependencies = [
 
 [[package]]
 name = "playterm-net"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5136,7 +5136,7 @@ dependencies = [
 
 [[package]]
 name = "playterm-sign"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "ring",
  "tempfile",
@@ -5145,7 +5145,7 @@ dependencies = [
 
 [[package]]
 name = "playterm-term"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alacritty_terminal",
  "chrono",
@@ -5158,7 +5158,7 @@ dependencies = [
 
 [[package]]
 name = "playterm-types"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "playterm-i18n",
  "serde",
