@@ -9,6 +9,9 @@ updates:
       timezone: Asia/Seoul
     open-pull-requests-limit: 5
     groups:
+      # The ironrdp crates share types: a breaking release only builds when all move together.
+      ironrdp:
+        patterns: ["ironrdp-*"]
       rust-compatible-updates:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
