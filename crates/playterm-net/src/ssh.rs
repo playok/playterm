@@ -269,11 +269,10 @@ fn connect_ssh<'a>(
         // Prefer the certificate when offered. Missing CA trust then rejects the
         // certificate instead of silently falling back to bare-key TOFU.
         preferred.host_key_certificates = Cow::Owned(preferred.key.to_vec());
-        let config = Arc::new(client::Config {
-            keepalive_interval: (params.keepalive.mode != KeepAliveMode::Off).then(|| params.keepalive.period()),
-            preferred,
-            ..Default::default()
-        });
+        let mut config = client::Config::default();
+        config.keepalive_interval = (params.keepalive.mode != KeepAliveMode::Off).then(|| params.keepalive.period());
+        config.preferred = preferred;
+        let config = Arc::new(config);
         let handler = ClientHandler {
             host: params.host.clone(),
             port: params.port,
