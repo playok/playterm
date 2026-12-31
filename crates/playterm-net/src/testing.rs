@@ -36,8 +36,10 @@ impl SshServer {
     pub fn start(sftp_root: impl Into<PathBuf>) -> Self {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).expect("host key");
         let host_key = key.public_key().clone();
-        let config =
-            Arc::new(server::Config { keys: vec![key], methods: MethodSet::from(&[MethodKind::Password][..]), ..Default::default() });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.methods = MethodSet::from(&[MethodKind::Password][..]);
+        let config = Arc::new(config);
         let std_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = std_listener.local_addr().expect("address").port();
         std_listener.set_nonblocking(true).expect("non-blocking");

@@ -244,12 +244,11 @@ async fn main() -> std::io::Result<()> {
     let shell_dir = arg_value(&args, "--shell-dir").unwrap_or_else(|| "/".into());
     let kbd = args.iter().any(|a| a == "--kbd-interactive");
 
-    let config = Arc::new(server::Config {
-        // Fixed seed: the host key stays the same across runs, so known_hosts keeps matching.
-        keys: vec![PrivateKey::random(&mut StdRng::seed_from_u64(0x706c_6179), Algorithm::Ed25519).expect("key generation")],
-        methods: methods(kbd),
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    // Fixed seed: the host key stays the same across runs, so known_hosts keeps matching.
+    config.keys = vec![PrivateKey::random(&mut StdRng::seed_from_u64(0x706c_6179), Algorithm::Ed25519).expect("key generation")];
+    config.methods = methods(kbd);
+    let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:2222").await?;
     println!(
         "dev_sshd listening on 127.0.0.1:2222 (tester / secret, {} authorized keys, sftp root {})",
