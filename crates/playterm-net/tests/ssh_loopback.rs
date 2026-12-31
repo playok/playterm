@@ -747,14 +747,13 @@ impl Fixture {
         preferred: russh::Preferred,
     ) -> Self {
         let server_rt = tokio::runtime::Runtime::new().unwrap();
-        let config = Arc::new(server::Config {
-            preferred,
-            keys: vec![host_key.clone()],
-            certificates,
-            auth_rejection_time: Duration::from_millis(10),
-            auth_rejection_time_initial: Some(Duration::ZERO),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.preferred = preferred;
+        config.keys = vec![host_key.clone()];
+        config.certificates = certificates;
+        config.auth_rejection_time = Duration::from_millis(10);
+        config.auth_rejection_time_initial = Some(Duration::ZERO);
+        let config = Arc::new(config);
         let listener = server_rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let port = listener.local_addr().unwrap().port();
         let dir = std::env::temp_dir().join(format!("playterm-test-{name}-{}", std::process::id()));
