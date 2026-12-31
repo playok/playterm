@@ -617,10 +617,12 @@ fn connector_config(params: &ConnectParams, password: &str) -> anyhow::Result<ir
         #[expect(deprecated)]
         enable_audio_playback: params.rdp.sound,
         enable_audio_capture: false,
+        redirect_multiple_audio_devices: false,
         audio_playback_mode: Some(if params.rdp.sound { AudioPlaybackMode::Client } else { AudioPlaybackMode::Disabled }),
         performance_flags: PerformanceFlags::default(),
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
+        dynamic_time_zone: None,
         compression_type: Some(CompressionType::K64),
         enable_server_pointer: true,
         // The remote pointer is drawn into the screen; the local one is hidden over it.
